@@ -1,0 +1,58 @@
+# m365-mcp
+
+A small MCP server for Microsoft Teams through Microsoft Graph, acting as the signed-in person, for
+agents that work on a person's machine. Python standard library only, no dependencies, stdio MCP.
+Design: [SPEC.md](SPEC.md). Rules for changing it: [AGENTS.md](AGENTS.md).
+
+## Tools
+
+| group (`M365_MCP_TOOLS`) | tools |
+|---|---|
+| `teams-read` (default) | `whoami`, `teams_list_chats`, `teams_read_messages` |
+| `teams-send` | `teams_send_message`: only to chats in `M365_MCP_SEND_CHATS`, text prefixed with `M365_MCP_SEND_PREFIX` (default `[agent] `) |
+| `mail-drafts` | later; named here so the group mechanism has a second member |
+
+Only tools of enabled groups are listed or callable, and only their scopes are requested.
+
+## For IT: what to approve
+
+- **One public client app registration** (no secret), with *Allow public client flows* on, and
+  **delegated** Microsoft Graph permissions: `offline_access`, `User.Read`, plus `Chat.Read` for
+  `teams-read` and `ChatMessage.Send` for `teams-send`. Steps are in [SETUP.md](SETUP.md).
+- **Delegated only:** the server acts as the signed-in person; no app-only access, no `Mail.Send`.
+- **What it talks to:** `https://login.microsoftonline.com` (sign-in) and `https://graph.microsoft.com`
+  (Graph). Nothing else. No telemetry, no listening port, no webhooks.
+- **Sign-in:** OAuth 2.0 device code flow. No client id is built in: you register the app.
+- **Tokens:** macOS login Keychain (Security framework); on Linux a file with mode 0600 under
+  `$XDG_STATE_HOME/m365-mcp/`, which is weaker than a keychain. Tokens never appear in tool results,
+  logs, error texts or command lines.
+- **Auditing:** a few hundred lines in `m365_mcp/`, standard library only. `requirements.txt` is empty.
+  Revoke access any time by removing the user's consent or the app registration.
+
+## Install
+
+With aart-cli (`aart-cli.yaml`, harnesses `claude` and `opencode`, platforms `darwin` and `linux`).
+Inputs and the one manual step, `login`, are in [SETUP.md](SETUP.md).
+
+## Settings
+
+| variable | meaning | default |
+|---|---|---|
+| `M365_MCP_CLIENT_ID` | the app registration's client id | required |
+| `M365_MCP_TENANT` | tenant id or domain | `organizations` |
+| `M365_MCP_TOOLS` | comma list of tool groups | `teams-read` |
+| `M365_MCP_SEND_CHATS` | comma list of chat ids that may be sent to | empty (none) |
+| `M365_MCP_SEND_PREFIX` | prefix of sent messages | `[agent] ` |
+| `M365_MCP_STORE` | `keychain` or `file` | `keychain` on macOS, else `file` |
+| `M365_MCP_LAUNCHER` | launcher path shown in "not signed in" errors | none |
+| `M365_MCP_GRAPH_URL`, `M365_MCP_LOGIN_URL` | endpoint overrides, for tests only | Microsoft's |
+
+## Develop
+
+```sh
+ruff check . && ruff format --check . && mypy && pytest
+```
+
+Tests use a fake Graph and login server on `127.0.0.1` and never touch the network beyond it or the
+real Keychain. `M365_MCP_KEYCHAIN_TEST=1 pytest tests/test_store.py` also runs the real Keychain test
+(macOS; it adds and removes one item in your login Keychain). A sign-in to a real tenant is checked by hand.

@@ -2,6 +2,21 @@
 
 Status: proposed.
 
+## Where the build differs from the text below
+
+Each item has a status: **settled** (the spec left it open and the build chose) or **differs** (the build departs from the text).
+
+- **settled:** extra modules `common.py` (the `Json` type, `Failure`, JSON accessors) and `config.py` (settings from the environment, groups and scopes), and a top-level `server.py`, the entry file that aart-cli's `launch.entrypoint` needs (a package's `__main__.py` cannot be launched as a script).
+- **settled:** `M365_MCP_STORE` (`file` or `keychain`; default by platform) and `M365_MCP_LAUNCHER` (the launcher path shown in "not signed in" errors; aart-cli gives the server no path, so unset means `python -m m365_mcp login`). Tests set `M365_MCP_STORE=file`.
+- **settled:** the two tokens and the expiry and scope are stored together as one JSON generic-password item, not two.
+- **settled:** the stored sign-in must cover the enabled groups' scopes; otherwise tools say "not signed in" and ask for `login` again.
+- **differs:** aart-cli refuses an empty default or one with a trailing space, so `send-chats` and `send-prefix` have no manifest default. Unset means the server's own defaults (no chats, `[agent] `). A prefix that does not end in whitespace gets one space appended.
+- **differs:** `teams_read_messages` takes one page of at most 50. No tool asks for more than one page, so `@odata.nextLink` is never followed; `next` holds Graph's link as information only.
+- **differs:** the stdlib parser for HTML (`html.parser`) must be subclassed, and `HTTPRequestHandler` in the test fake likewise, so those are the only classes beyond dataclasses and `TypedDict`s.
+- **settled:** the manifest declares `smoke_test` with `whoami` (read-only). It is red until the person has signed in, which is true to the state.
+- **settled:** `urllib` follows HTTP redirects by default; Graph and the login endpoint do not redirect, and no custom handler was added.
+- **not done:** the real Keychain code has not been run by the build (its test needs `M365_MCP_KEYCHAIN_TEST=1`), nor a sign-in to a real tenant.
+
 ## Why
 
 **The goal.** An agent works for a person in their normal job. The person steers it from one Teams chat, the control chat. jig runs the work, and jig's `desk` (a later spec) reads the control chat and answers there. For that, an agent needs Teams through MCP:

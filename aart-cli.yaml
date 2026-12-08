@@ -1,0 +1,101 @@
+# AART author manifest for m365-mcp: Microsoft Teams through Microsoft Graph, as the signed-in person.
+schema: aart-cli.dev/mcp/v1
+
+artifact:
+  name: m365-mcp
+  kind: mcp
+  summary: Narrow local MCP server for Microsoft Teams through Microsoft Graph, acting as the signed-in person
+
+payload:
+  include:
+    - server.py
+    - requirements.txt
+    - SETUP.md
+    - m365_mcp/__init__.py
+    - m365_mcp/__main__.py
+    - m365_mcp/auth.py
+    - m365_mcp/common.py
+    - m365_mcp/config.py
+    - m365_mcp/graph.py
+    - m365_mcp/protocol.py
+    - m365_mcp/store.py
+    - m365_mcp/text.py
+    - m365_mcp/tools.py
+
+transport:
+  type: stdio
+
+runtime:
+  type: python
+  version: ">=3.10"
+
+launch:
+  type: python
+  entrypoint: server.py
+
+python:
+  dependencies:
+    type: requirements
+    path: requirements.txt
+
+# No secret inputs: sign-in (python server.py login) keeps its own tokens in the Keychain.
+inputs:
+  - id: client-id
+    kind: config
+    required: true
+    inject:
+      type: environment
+      variable: M365_MCP_CLIENT_ID
+    help:
+      label: App registration client id
+      description: The application (client) id of the public client app your IT department registered. See SETUP.md.
+  - id: tenant
+    kind: config
+    required: false
+    default: organizations
+    inject:
+      type: environment
+      variable: M365_MCP_TENANT
+    help:
+      label: Tenant id or domain
+      description: The Entra tenant id or domain. "organizations" works for any work or school account.
+  - id: tools
+    kind: config
+    required: false
+    default: teams-read
+    inject:
+      type: environment
+      variable: M365_MCP_TOOLS
+    help:
+      label: Tool groups
+      description: Comma list of groups to enable, teams-read and teams-send. Only their scopes are requested.
+  - id: send-chats
+    kind: config
+    required: false
+    inject:
+      type: environment
+      variable: M365_MCP_SEND_CHATS
+    help:
+      label: Chats the server may send to
+      description: Comma list of chat ids. Empty means no chat at all.
+  - id: send-prefix
+    kind: config
+    required: false
+    inject:
+      type: environment
+      variable: M365_MCP_SEND_PREFIX
+    help:
+      label: Prefix for sent messages
+      description: Put in front of every sent message so people can see an agent wrote it. Unset means [agent].
+
+smoke_test:
+  tool: whoami
+  read_only: true
+
+compatibility:
+  harnesses:
+    - claude
+    - opencode
+  platforms:
+    - darwin
+    - linux

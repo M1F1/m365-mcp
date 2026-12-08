@@ -1,0 +1,314 @@
+"""Integration: a fake Graph and login server, and the real server over stdio as a subprocess."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from m365_mcp import __main__ as cli
+from m365_mcp import auth
+from m365_mcp.common import Json
+from m365_mcp.config import settings_from_env
+from m365_mcp.protocol import ToolOutcome
+from m365_mcp.store import file_store
+from tests.fakes import Running, running_fake
+from tests.samples import ACCESS, CHAT_ID, MARKS, REFRESH
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def env_for(url: str, state: Path, **extra: str) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(state),
+        "XDG_STATE_HOME": str(state),
+        "M365_MCP_STORE": "file",
+        "M365_MCP_CLIENT_ID": "client-1",
+        "M365_MCP_TENANT": "contoso",
+        "M365_MCP_GRAPH_URL": url,
+        "M365_MCP_LOGIN_URL": url,
+        **extra,
+    }
+
+
+def run_cli(command: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "m365_mcp", command],
+        env=env,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def rpc_session(env: dict[str, str], calls: list[tuple[str, Json]]) -> tuple[list[Json], str]:
+    """Send initialize, then each call; return responses (by order) and stderr."""
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}]
+    lines.append({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    for i, (method, params) in enumerate(calls, start=1):
+        lines.append({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    proc = subprocess.run(
+        [sys.executable, "-m", "m365_mcp"],
+        env=env,
+        cwd=ROOT,
+        input="\n".join(json.dumps(m) for m in lines) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    out: list[Json] = [json.loads(line) for line in proc.stdout.splitlines()]
+    return out, proc.stderr
+
+
+def call(name: str, args: dict[str, Json]) -> tuple[str, Json]:
+    return "tools/call", {"name": name, "arguments": args}
+
+
+def result_of(response: Json) -> dict[str, Json]:
+    assert isinstance(response, dict)
+    result = response["result"]
+    assert isinstance(result, dict)
+    return result
+
+
+def text_of(response: Json) -> str:
+    content = result_of(response)["content"]
+    assert isinstance(content, list) and isinstance(content[0], dict)
+    text = content[0]["text"]
+    assert isinstance(text, str)
+    return text
+
+
+def tool_names(response: Json) -> list[Json]:
+    tools = result_of(response)["tools"]
+    assert isinstance(tools, list)
+    return [t["name"] for t in tools if isinstance(t, dict)]
+
+
+def logged_in(url: str, tmp_path: Path, **extra: str) -> dict[str, str]:
+    env = env_for(url, tmp_path, **extra)
+    done = run_cli("login", env)
+    assert done.returncode == 0, done.stderr
+    return env
+
+
+# ---- login -----------------------------------------------------------------------------------
+
+
+def test_login_status_logout(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = env_for(srv.url, tmp_path, M365_MCP_TOOLS="teams-read,teams-send")
+        done = run_cli("login", env)
+        assert done.returncode == 0, done.stderr
+        assert "ABCD-1234" in done.stdout and "https://microsoft.com/devicelogin" in done.stdout
+        assert "Adele Vance" in done.stdout
+        stored = list((tmp_path / "m365-mcp").glob("*.json"))
+        assert len(stored) == 1 and stored[0].stat().st_mode & 0o777 == 0o600
+        device = next(s for s in srv.fake.seen if s.path.endswith("/devicecode"))
+        assert device.path == "/contoso/oauth2/v2.0/devicecode"
+        assert "scope=offline_access+User.Read+Chat.Read+ChatMessage.Send" in device.body
+        polls = [s for s in srv.fake.seen if s.path.endswith("/token")]
+        assert len(polls) == 2  # pending, then success
+
+        status = run_cli("status", env)
+        assert status.returncode == 0
+        assert "Adele Vance <AdeleV@contoso.com>" in status.stdout and "Chat.Read" in status.stdout
+        for mark in MARKS:
+            assert mark not in status.stdout + status.stderr + done.stdout + done.stderr
+
+        assert run_cli("logout", env).returncode == 0
+        assert not list((tmp_path / "m365-mcp").glob("*.json"))
+        again = run_cli("status", env)
+        assert again.returncode == 1 and "not signed in" in again.stdout
+
+
+# ---- tools over stdio ------------------------------------------------------------------------
+
+
+def test_tools_list_per_group(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        for groups, expected in (
+            ("teams-read", ["whoami", "teams_list_chats", "teams_read_messages"]),
+            ("teams-send", ["teams_send_message"]),
+        ):
+            env = env_for(srv.url, tmp_path, M365_MCP_TOOLS=groups)
+            responses, _ = rpc_session(env, [("tools/list", {})])
+            assert tool_names(responses[1]) == expected
+
+
+def test_stdout_is_protocol_only_and_unknown_method(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        responses, stderr = rpc_session(env_for(srv.url, tmp_path), [("ping", {}), ("nope/x", {})])
+    assert len(responses) == 3  # initialize, ping, error; the notification is silent
+    last = responses[2]
+    assert isinstance(last, dict) and last["error"] == {"code": -32601, "message": "method not found: nope/x"}
+    assert stderr.strip() == "m365-mcp: started"
+
+
+def test_not_signed_in_is_an_error_result(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = env_for(srv.url, tmp_path, M365_MCP_LAUNCHER="/opt/m365/launch.sh")
+        responses, _ = rpc_session(env, [call("whoami", {})])
+        assert result_of(responses[1])["isError"] is True
+        assert text_of(responses[1]) == "not signed in: run /opt/m365/launch.sh login"
+        assert not [s for s in srv.fake.seen if s.path == "/me"]
+        assert not [s for s in srv.fake.seen if s.path.endswith("devicecode")]  # never starts a flow
+
+
+def test_read_tools(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = logged_in(srv.url, tmp_path)
+        responses, _ = rpc_session(
+            env,
+            [
+                call("whoami", {}),
+                call("teams_list_chats", {"top": 2}),
+                call("teams_read_messages", {"chat_id": CHAT_ID, "since": "2026-02-01T00:00:00Z", "top": 3}),
+                call("teams_read_messages", {"chat_id": CHAT_ID, "top": 99}),
+                call("teams_send_message", {"chat_id": CHAT_ID, "text": "hi"}),
+            ],
+        )
+        assert json.loads(text_of(responses[1]))["displayName"] == "Adele Vance"
+        chats = json.loads(text_of(responses[2]))["chats"]
+        assert chats[0]["members"] == ["Adele Vance", "Megan Bowen"]
+        messages = json.loads(text_of(responses[3]))["messages"]
+        assert messages[0]["text"] == "@Adele Vance, please review & reply.\nThanks!"
+        assert result_of(responses[4])["isError"] is True and "top must be" in text_of(responses[4])
+        assert result_of(responses[5])["isError"] is True  # teams-send is not enabled
+        msg_req = next(s for s in srv.fake.seen if s.method == "GET" and s.path.startswith("/chats/"))
+        assert msg_req.query["$filter"] == ["lastModifiedDateTime gt 2026-02-01T00:00:00Z"]
+        assert msg_req.query["$top"] == ["3"]
+        assert msg_req.auth == f"Bearer {ACCESS}"
+        assert not [s for s in srv.fake.seen if s.method == "POST" and s.path.startswith("/chats/")]
+
+
+def test_send_allowed_and_refused(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = logged_in(
+            srv.url,
+            tmp_path,
+            M365_MCP_TOOLS="teams-read,teams-send",
+            M365_MCP_SEND_CHATS=CHAT_ID,
+            M365_MCP_SEND_PREFIX="[bot] ",
+        )
+        responses, _ = rpc_session(
+            env,
+            [
+                call("teams_send_message", {"chat_id": CHAT_ID, "text": "hello"}),
+                call("teams_send_message", {"chat_id": "19:elsewhere", "text": "hello"}),
+            ],
+        )
+        assert json.loads(text_of(responses[1])) == {"id": "1616991000000", "created": "2026-02-01T11:00:00Z"}
+        assert result_of(responses[2])["isError"] is True and "refused" in text_of(responses[2])
+        posts = [s for s in srv.fake.seen if s.method == "POST" and s.path.startswith("/chats/")]
+        assert len(posts) == 1
+        assert json.loads(posts[0].body) == {"body": {"contentType": "text", "content": "[bot] hello"}}
+
+
+def test_retry_after_429(tmp_path: Path) -> None:
+    with running_fake({"throttle": 2}) as srv:
+        env = logged_in(srv.url, tmp_path)
+        responses, _ = rpc_session(env, [call("teams_read_messages", {"chat_id": CHAT_ID})])
+        assert result_of(responses[1])["isError"] is False
+        attempts = [s for s in srv.fake.seen if s.path.startswith("/chats/")]
+        assert len(attempts) == 3
+    with running_fake({"throttle": 9}) as srv:
+        env = logged_in(srv.url, tmp_path / "b")
+        responses, _ = rpc_session(env, [call("teams_read_messages", {"chat_id": CHAT_ID})])
+        assert result_of(responses[1])["isError"] is True
+        assert "429" in text_of(responses[1]) and "TooManyRequests" in text_of(responses[1])
+        assert len([s for s in srv.fake.seen if s.path.startswith("/chats/")]) == 4  # first try + 3 retries
+
+
+def test_missing_scope_asks_for_login(tmp_path: Path) -> None:
+    with running_fake({"scope": "User.Read Chat.Read"}) as srv:
+        env = logged_in(srv.url, tmp_path, M365_MCP_TOOLS="teams-read")
+        env["M365_MCP_TOOLS"] = "teams-read,teams-send"
+        responses, _ = rpc_session(env, [call("teams_send_message", {"chat_id": "c", "text": "x"})])
+        assert result_of(responses[1])["isError"] is True
+
+
+# ---- in-process: refresh, and that no token leaks --------------------------------------------
+
+
+def in_process(
+    srv: Running, tmp_path: Path, **extra: str
+) -> tuple[Callable[[str, dict[str, Json]], ToolOutcome], Path]:
+    env = env_for(srv.url, tmp_path, **extra)
+    settings = settings_from_env(env)
+    store = file_store(tmp_path / "tokens.json")
+
+    def run(name: str, args: dict[str, Json], now: float = 1000.0) -> ToolOutcome:
+        return cli.run_tool(settings, store, name, args, lambda: now)
+
+    return run, tmp_path / "tokens.json"
+
+
+def seed(path: Path, expires_at: float) -> None:
+    scope = "Chat.Read ChatMessage.Send User.Read"
+    tokens = auth.Tokens(ACCESS, REFRESH, expires_at, scope)
+    file_store(path).save(auth.tokens_to_json(tokens))
+
+
+def test_refresh_happens_ahead_of_expiry(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        run, path = in_process(srv, tmp_path)
+        seed(path, expires_at=1100.0)  # inside the 300 s margin at now=1000
+        assert not run("whoami", {}).is_error
+        refreshes = [s for s in srv.fake.seen if "grant_type=refresh_token" in s.body]
+        assert len(refreshes) == 1
+        stored = file_store(path).load()
+        assert stored is not None and auth.tokens_from_json(stored) is not None
+        seed(path, expires_at=1000.0 + 3600)
+        assert not run("whoami", {}).is_error
+        assert len([s for s in srv.fake.seen if "grant_type=refresh_token" in s.body]) == 1
+
+
+def test_failed_refresh_means_not_signed_in(tmp_path: Path) -> None:
+    with running_fake({"refresh_fail": 1}) as srv:
+        run, path = in_process(srv, tmp_path)
+        seed(path, expires_at=0.0)
+        out = run("whoami", {})
+        assert out.is_error and out.text.startswith("not signed in: run python -m m365_mcp login")
+
+
+def test_no_token_in_any_result_log_or_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    texts: list[str] = []
+    with running_fake({"graph_error": 1}) as srv:
+        run, path = in_process(
+            srv, tmp_path, M365_MCP_TOOLS="teams-read,teams-send", M365_MCP_SEND_CHATS=CHAT_ID
+        )
+        texts.append(run("whoami", {}).text)  # not signed in
+        seed(path, expires_at=1e9)
+        cases: list[tuple[str, dict[str, Json]]] = [
+            ("whoami", {}),  # Graph error whose message echoes the Authorization header
+            ("teams_list_chats", {"top": 0}),
+            ("teams_send_message", {"chat_id": "no", "text": "x"}),
+            ("teams_send_message", {"chat_id": CHAT_ID, "text": "x"}),
+            ("nope", {}),
+        ]
+        texts += [run(name, args).text for name, args in cases]
+    with running_fake({"refresh_fail": 1}) as srv:
+        run, path = in_process(srv, tmp_path / "r")
+        seed(path, expires_at=0.0)
+        texts.append(run("whoami", {}).text)
+    with running_fake() as srv:
+        run, path = in_process(srv, tmp_path / "ok")
+        seed(path, expires_at=1e9)
+        texts += [run("whoami", {}).text, run("teams_list_chats", {}).text]
+        texts.append(run("teams_read_messages", {"chat_id": CHAT_ID}).text)
+        texts.append(cli.whoami_text(settings_from_env(env_for(srv.url, tmp_path)), ACCESS).__repr__())
+    texts.append(capsys.readouterr().err)
+    for text in texts:
+        for mark in MARKS:
+            assert mark not in text, text
+    assert any("Graph error: HTTP 500, boom" in t for t in texts)
