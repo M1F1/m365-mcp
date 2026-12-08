@@ -1,0 +1,134 @@
+# Spec: m365-mcp, a narrow local MCP server for Microsoft Teams (and later mail)
+
+Status: proposed.
+
+## Why
+
+**The goal.** An agent works for a person in their normal job. The person steers it from one Teams chat, the control chat. jig runs the work, and jig's `desk` (a later spec) reads the control chat and answers there. For that, an agent needs Teams through MCP:
+- the person's own account;
+- running on the person's machine;
+- easy for an enterprise to approve.
+
+**Why not an existing server:**
+- Microsoft's own Teams MCP server (Work IQ, Agent 365) is a hosted preview behind a Copilot licence.
+- Community servers are either broad Node packages with many dependencies (`@softeria/ms-365-mcp-server`), or they reuse the browser's Teams tokens, which bypasses the tenant's consent.
+
+**What this is instead.** A small server that an IT department can read in an afternoon:
+- Python standard library only, no dependencies;
+- stdio MCP;
+- Microsoft Graph with delegated permissions, so it acts as the signed-in person, within what the tenant consented to;
+- the few tools the work needs.
+
+It is installed with aart-cli (`~/code/aart-cli`), which installs reviewed MCP servers into a harness. jig asks an installer for it (jig's `docs/specs/harness-deps.md`).
+
+## 1. Sign-in
+
+**OAuth 2.0 device code flow** against `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`:
+1. `POST devicecode` with `client_id` and `scope`.
+2. Show `verification_uri` and `user_code`.
+3. Poll `POST token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, honouring `interval`, `authorization_pending` and `slow_down`.
+4. Refresh with `grant_type=refresh_token`, ahead of `expires_in`.
+
+**Settings** (environment variables, which aart-cli injects from its inputs):
+
+| variable | meaning | default |
+|---|---|---|
+| `M365_MCP_CLIENT_ID` | the app registration's client id | required |
+| `M365_MCP_TENANT` | tenant id or domain | `organizations` |
+
+- **No client id is built in.** An organization registers one public client app, with no secret, and consents to the scopes in section 3 once. Each person then signs in with their existing account. `README.md` gives IT the exact steps and scope list.
+- **For a person's own tenant,** the same steps work, done by that person.
+
+**Scopes** are requested per enabled tool group:
+- `offline_access` and `User.Read` always;
+- Teams read: `Chat.Read`;
+- Teams send: `ChatMessage.Send`;
+- the mail group, later: `Mail.ReadWrite` for drafts only. Never `Mail.Send`: the person sends a draft themselves.
+
+**Commands** (`python -m m365_mcp <command>`):
+- `login` runs the flow on the terminal;
+- `logout` deletes the stored tokens;
+- `status` prints the signed-in account (`displayName`, `userPrincipalName`) and the granted scopes, never a token.
+
+**Tokens:**
+- **macOS:** the refresh token and access token are stored in the login Keychain, through the Security framework (`ctypes`: `SecItemAdd`, `SecItemUpdate`, `SecItemCopyMatching`, `SecItemDelete`), as a generic password with service `m365-mcp` and account `<tenant>/<client id>`. A token is never put on a command line, in a log or in a tool result.
+- **Linux:** a file with mode 0600 under `$XDG_STATE_HOME/m365-mcp/` (default `~/.local/state/m365-mcp/`). The README says this is weaker than a keychain.
+- **Not signed in, or the refresh failed:** every tool returns an MCP error result, `not signed in: run python -m m365_mcp login` with the launcher's path where known. It never starts a device flow by itself.
+
+## 2. The MCP server
+
+- **Protocol:** MCP over stdio, JSON-RPC 2.0, one message per line. It handles `initialize` (protocol `2025-06-18`, `capabilities: {tools: {}}`), `notifications/initialized`, `tools/list`, `tools/call` and `ping`.
+  - Unknown methods get `-32601`. A tool's failure is a result with `isError: true`, not a protocol error.
+  - Nothing but protocol messages goes to stdout. Logs go to stderr, without message texts or tokens.
+- **Tool groups.** `M365_MCP_TOOLS` is a comma list of groups, default `teams-read`. Only tools of enabled groups are listed and callable, and only their scopes are requested.
+
+**`teams-read`** (read-only):
+- `whoami`: `{id, displayName, userPrincipalName}` from `GET /me`.
+- `teams_list_chats {top?: 1..50 = 20}`: `{chats: [{id, topic, chatType, lastUpdated, members: [displayName]}]}`.
+  - From `GET /me/chats?$expand=members&$orderby=lastMessagePreview/createdDateTime desc&$top=…`.
+  - Members are names only.
+- `teams_read_messages {chat_id, since?: ISO time, top?: 1..50 = 20}`: `{messages: [{id, from: {id, displayName}, created, text, reply_to?}], next?: string}`.
+  - From `GET /chats/{id}/messages`, newest first, filtered to `lastModifiedDateTime gt since` when given.
+  - `text` is the body as plain text: HTML is turned into text with the standard library's `html.parser`, and `<at>` mentions are kept as `@Name`.
+  - System messages (`messageType` other than `message`) are left out.
+
+**`teams-send`** (writes):
+- `teams_send_message {chat_id, text}`: `{id, created}`, from `POST /chats/{id}/messages` with `{body: {contentType: "text", content: <prefix><text>}}`.
+  - **The allowlist:** a chat not in `M365_MCP_SEND_CHATS` (a comma list of chat ids) is refused, with `isError` and the reason. An empty list means no chat at all. This guards in the server itself, below any client's own rules.
+  - **The prefix:** `M365_MCP_SEND_PREFIX`, default `[agent] `, so people can see what an agent wrote.
+
+**The `mail-drafts` group** is out of scope here and named only so that the group mechanism has a second member in the README.
+
+**Graph:**
+- Base `https://graph.microsoft.com/v1.0`, `urllib.request`, JSON. `M365_MCP_GRAPH_URL` and `M365_MCP_LOGIN_URL` override the bases for tests only.
+- A `429` or `503` is retried after `Retry-After`, at most three times. `@odata.nextLink` is followed only when the tool asks for more than one page.
+- A Graph error becomes the tool's error text: the HTTP status and Graph's `error.code`, never the request's token.
+
+## 3. Installing it with aart-cli
+
+`aart-cli.yaml` (schema `aart-cli.dev/mcp/v1`) at the repository root, following aart-cli's `docs/examples/author-source/example-mcp/aart-cli.yaml` and `docs/authoring/authoring-an-artifact-v1.md`:
+- `kind: mcp`, `transport: stdio`, `runtime: python >=3.10`, `launch: python` with the package's entry point. The `requirements.txt` is empty.
+- **Inputs, all `kind: config`, injected as the variables above:**
+  - `client-id`, required;
+  - `tenant`, default `organizations`;
+  - `tools`, default `teams-read`;
+  - `send-chats`, default empty;
+  - `send-prefix`, default `[agent] `.
+  - There are no secret inputs, since sign-in holds its own tokens.
+- **`compatibility`:** harnesses `claude`, `opencode`; platforms `darwin`, `linux`.
+- **`SETUP.md`:** the one manual step, `python -m m365_mcp login` with the installed launcher. It also says what IT registers, and which scopes each group needs.
+
+## 4. Code
+
+- **The package `m365_mcp/`.** Pure functions are separate from the edges, which are marked `# Edge:`.
+  - `protocol.py`: JSON-RPC parsing and dispatch, pure. A request and the server's state give a response.
+  - `tools.py`: tool definitions, argument checks, and Graph JSON shaped into results, all pure.
+  - `text.py`: HTML to text, pure.
+  - `auth.py`: the device flow's request bodies and response handling (pure), and the HTTP calls (edge).
+  - `graph.py`: the HTTP client (edge).
+  - `store.py`: the Keychain and file stores (edge).
+  - `__main__.py`: the CLI and the stdio loop (edge).
+- **Style:** functional, no classes beyond frozen dataclasses and `TypedDict`s. `mypy --strict` and ruff pass. Everything is in English.
+
+## Tests
+
+- **Unit (pytest, no network):**
+  - the protocol's dispatch;
+  - each tool's argument checks and shaping, on Graph JSON copied from Microsoft's documentation;
+  - the send allowlist and prefix;
+  - HTML to text;
+  - the device flow's state handling (`authorization_pending`, `slow_down`, `expired_token`, success);
+  - the refresh timing;
+  - that no result, log line or error text ever contains a token, checked by a test that feeds marked tokens through every path.
+- **Integration:**
+  - a fake Graph and login server on `127.0.0.1`, using the standard library's `http.server`, started by the test;
+  - the real server is started over stdio as a subprocess, with `M365_MCP_GRAPH_URL` and `M365_MCP_LOGIN_URL` pointing at the fake;
+  - checked: `login` against the fake device flow (with a file store in a temp `XDG_STATE_HOME`), `tools/list` per group, reading and sending, a refused send, and a 429 retry.
+- **No test touches the real Keychain.** The Keychain store has a test that runs only with `M365_MCP_KEYCHAIN_TEST=1`.
+- **Not done in the build:** a sign-in to a real tenant. It is checked by hand.
+
+## Out of scope
+
+- Mail drafts, calendar and files: later groups.
+- Change notifications (webhooks): the reader polls, so no public endpoint is needed.
+- App-only (client credentials) access: the server always acts as the signed-in person.

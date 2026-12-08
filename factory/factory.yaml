@@ -1,0 +1,28 @@
+# jig on m365-mcp: the factory that changes this repository. Same checks as AGENTS.md, also given
+# to the agent as tools (check__*), so it can run them before it finishes.
+#   (in the jig checkout) bun run jig flow run ~/code/m365-mcp/factory/factory.yaml --project ~/code/m365-mcp --task "..."
+version: 1
+skeleton: sdlc@1
+
+slots:
+  quality:
+    lint: {plugin: ruff, visibility: agent}
+    format: {plugin: ruff-format, visibility: agent, role: block}
+    types: {plugin: mypy, visibility: agent, params: {paths: []}} # the files of pyproject.toml
+    tests: {plugin: pytest, visibility: agent}
+    banned: {plugin: banned-patterns, params: {glob: "**/*.py", patterns: ["# type: ignore", "# noqa", "typing.Any", ": Any", "import requests", "import httpx"]}}
+
+workflow:
+  implement:
+    harness: claude
+    options: {model: sonnet}
+    prose: prose/implement.md
+    prompt: "{task}"
+    allow_kinds: [read, search, edit, execute]
+    permissions:
+      execute: {deny: ["git push", "git reset --hard", "rm -rf", "pip", "uv add", "uv pip", "curl", "security"]}
+    gate: [quality.lint, quality.format, quality.types, quality.tests, quality.banned]
+    budget: {check__quality_tests: 12, check__quality_types: 12, check__quality_lint: 8}
+    max_rounds: 3
+    todos: ask
+    timeout_s: 3600

@@ -1,0 +1,21 @@
+[project]
+name = "m365-mcp"
+version = "0.1.0"
+description = "A narrow local MCP server for Microsoft Teams through Microsoft Graph, acting as the signed-in person"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ANN"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+files = ["m365_mcp", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
