@@ -6,7 +6,7 @@ import json
 
 from m365_mcp import auth
 from m365_mcp.common import Failure, Json
-from m365_mcp.config import Settings, not_signed_in_text, scopes_for, settings_from_env
+from m365_mcp.config import GRAPH_CLI_CLIENT_ID, Settings, not_signed_in_text, scopes_for, settings_from_env
 from m365_mcp.graph import build_url, graph_error_text, retry_delay, should_retry
 from m365_mcp.protocol import ServerState, ToolOutcome, handle_line, handle_message
 from m365_mcp.text import html_to_text
@@ -46,14 +46,16 @@ def test_settings_defaults() -> None:
     )
 
 
-def test_settings_need_client_id_and_known_groups() -> None:
-    for env in ({}, {**ENV, "M365_MCP_TOOLS": "teams-read,nope"}):
-        try:
-            settings_from_env(env)
-        except ValueError as err:
-            assert str(err)
-        else:
-            raise AssertionError("expected ValueError")
+def test_settings_default_to_graph_cli_tools_and_need_known_groups() -> None:
+    assert settings_from_env({}).client_id == GRAPH_CLI_CLIENT_ID
+    assert settings_from_env({"M365_MCP_CLIENT_ID": " "}).client_id == GRAPH_CLI_CLIENT_ID
+    assert settings_from_env(ENV).client_id == "client-1"
+    try:
+        settings_from_env({**ENV, "M365_MCP_TOOLS": "teams-read,nope"})
+    except ValueError as err:
+        assert str(err)
+    else:
+        raise AssertionError("expected ValueError")
 
 
 def test_settings_lists_and_prefix() -> None:

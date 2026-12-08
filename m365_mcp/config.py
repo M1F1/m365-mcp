@@ -8,6 +8,10 @@ from dataclasses import dataclass
 DEFAULT_GRAPH_URL = "https://graph.microsoft.com/v1.0"
 DEFAULT_LOGIN_URL = "https://login.microsoftonline.com"
 DEFAULT_PREFIX = "[agent] "
+# Microsoft Graph Command Line Tools: Microsoft's own public client for Graph from a terminal (it is
+# what Graph PowerShell signs in with). With it a person signs in with an existing account and no app
+# registration; an organization that registers its own app sets M365_MCP_CLIENT_ID instead.
+GRAPH_CLI_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
 
 GROUP_SCOPES: dict[str, tuple[str, ...]] = {
     "teams-read": ("Chat.Read",),
@@ -39,9 +43,7 @@ def _prefix(value: str) -> str:
 
 def settings_from_env(env: Mapping[str, str]) -> Settings:
     """Build settings. Raises ValueError with a readable message on bad input."""
-    client_id = env.get("M365_MCP_CLIENT_ID", "").strip()
-    if not client_id:
-        raise ValueError("M365_MCP_CLIENT_ID is required")
+    client_id = env.get("M365_MCP_CLIENT_ID", "").strip() or GRAPH_CLI_CLIENT_ID
     groups = frozenset(_split(env.get("M365_MCP_TOOLS", "") or "teams-read"))
     unknown = sorted(groups - set(GROUP_SCOPES))
     if unknown:

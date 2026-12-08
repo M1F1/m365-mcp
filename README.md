@@ -16,13 +16,17 @@ Only tools of enabled groups are listed or callable, and only their scopes are r
 
 ## For IT: what to approve
 
-- **One public client app registration** (no secret), with *Allow public client flows* on, and
-  **delegated** Microsoft Graph permissions: `offline_access`, `User.Read`, plus `Chat.Read` for
+- **Nothing to register by default.** Optionally, one public client app registration of your own
+  (no secret), with *Allow public client flows* on, and **delegated** Microsoft Graph permissions: `offline_access`, `User.Read`, plus `Chat.Read` for
   `teams-read` and `ChatMessage.Send` for `teams-send`. Steps are in [SETUP.md](SETUP.md).
 - **Delegated only:** the server acts as the signed-in person; no app-only access, no `Mail.Send`.
 - **What it talks to:** `https://login.microsoftonline.com` (sign-in) and `https://graph.microsoft.com`
   (Graph). Nothing else. No telemetry, no listening port, no webhooks.
-- **Sign-in:** OAuth 2.0 device code flow. No client id is built in: you register the app.
+- **Sign-in:** OAuth 2.0 device code flow. By default the client is **Microsoft Graph Command Line
+  Tools** (`14d82eec-204b-4c2f-b7e8-296a70dab67e`), Microsoft's own public client for Graph from a terminal, which every tenant
+  already has. So a person signs in with an existing account, and the consent screen names that client.
+  An organization that wants its own name on the consent screen, or its own policies on the app,
+  registers one public client app and sets `client-id` (steps in [SETUP.md](SETUP.md)).
 - **Tokens:** macOS login Keychain (Security framework); on Linux a file with mode 0600 under
   `$XDG_STATE_HOME/m365-mcp/`, which is weaker than a keychain. Tokens never appear in tool results,
   logs, error texts or command lines.
@@ -38,7 +42,7 @@ Inputs and the one manual step, `login`, are in [SETUP.md](SETUP.md).
 
 | variable | meaning | default |
 |---|---|---|
-| `M365_MCP_CLIENT_ID` | the app registration's client id | required |
+| `M365_MCP_CLIENT_ID` | the app's client id | Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) |
 | `M365_MCP_TENANT` | tenant id or domain | `organizations` |
 | `M365_MCP_TOOLS` | comma list of tool groups | `teams-read` |
 | `M365_MCP_SEND_CHATS` | comma list of chat ids that may be sent to | empty (none) |

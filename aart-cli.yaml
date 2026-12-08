@@ -42,13 +42,14 @@ python:
 inputs:
   - id: client-id
     kind: config
-    required: true
+    required: false
+    default: 14d82eec-204b-4c2f-b7e8-296a70dab67e
     inject:
       type: environment
       variable: M365_MCP_CLIENT_ID
     help:
       label: App registration client id
-      description: The application (client) id of the public client app your IT department registered. See SETUP.md.
+      description: The default is Microsoft Graph Command Line Tools, so an existing account signs in with no app registration. Set your organization's own public client app id if IT registered one. See SETUP.md.
   - id: tenant
     kind: config
     required: false

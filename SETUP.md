@@ -1,11 +1,15 @@
 # Setting up m365-mcp
 
-Two things are needed: an app registration (done once by IT, or by you in your own tenant), and a
-sign-in (done once per person).
+One thing is needed: a sign-in with your existing account, done once per person (section 3).
 
-## 1. What IT registers
+By default the server signs in as **Microsoft Graph Command Line Tools** (`14d82eec-204b-4c2f-b7e8-296a70dab67e`),
+Microsoft's own public client for Graph from a terminal, so nothing has to be registered. If your
+organization requires admin consent for the scopes below, the sign-in page says *Need admin approval*
+and lets you ask for it: that is the organization's decision.
 
-One **public client** app registration in Microsoft Entra ID, with no secret and no certificate:
+## 1. Optional: your organization's own app
+
+An organization that wants its own app on the consent screen registers one **public client** app in Microsoft Entra ID, with no secret and no certificate:
 
 1. Entra admin centre > App registrations > New registration. Supported account types: this
    organizational directory only. No redirect URI.
@@ -21,14 +25,14 @@ One **public client** app registration in Microsoft Entra ID, with no secret and
    | `mail-drafts` (later, not built) | `Mail.ReadWrite`; never `Mail.Send` |
 
    Grant admin consent if your organization's policy requires it for these scopes.
-4. Give the person the **Application (client) id**, and the tenant id or domain if needed.
+4. Give the person the **Application (client) id** (the `client-id` input), and the tenant id or domain if needed.
 
 Delegated permissions act as the signed-in person: the server can only see and do what that person
 can, and only within the scopes consented to. There is no app-only access.
 
 ## 2. Install
 
-Install with aart-cli and fill in the inputs: `client-id` (required), and optionally `tenant`
+Install with aart-cli. All inputs are optional: `client-id` (default Microsoft Graph Command Line Tools), `tenant`
 (default `organizations`), `tools` (default `teams-read`), `send-chats` and `send-prefix`.
 
 Sending is off until `tools` includes `teams-send` **and** `send-chats` lists the chat ids the
@@ -40,7 +44,7 @@ Run the installed launcher's Python entry point with the `login` command, with t
 its environment. From a source checkout:
 
 ```sh
-M365_MCP_CLIENT_ID=<client id> python -m m365_mcp login
+python -m m365_mcp login
 ```
 
 Open the address it prints, enter the code, and sign in. Then check:

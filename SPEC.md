@@ -17,6 +17,8 @@ Each item has a status: **settled** (the spec left it open and the build chose) 
 - **settled:** `urllib` follows HTTP redirects by default; Graph and the login endpoint do not redirect, and no custom handler was added.
 - **not done:** the real Keychain code has not been run by the build (its test needs `M365_MCP_KEYCHAIN_TEST=1`), nor a sign-in to a real tenant.
 
+- **differs (by hand, after the build):** a client id is built in after all, as the default: Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`), Microsoft's own public client that every tenant has. The user wants to sign in with an existing account and register nothing. An organization's own app id (`client-id`) still overrides it. Whether a tenant asks for admin consent for `Chat.Read`/`ChatMessage.Send` stays the tenant's policy.
+
 ## Why
 
 **The goal.** An agent works for a person in their normal job. The person steers it from one Teams chat, the control chat. jig runs the work, and jig's `desk` (a later spec) reads the control chat and answers there. For that, an agent needs Teams through MCP:
