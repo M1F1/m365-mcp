@@ -13,6 +13,7 @@ payload:
     - SETUP.md
     - m365_mcp/__init__.py
     - m365_mcp/__main__.py
+    - m365_mcp/account.py
     - m365_mcp/auth.py
     - m365_mcp/common.py
     - m365_mcp/config.py
