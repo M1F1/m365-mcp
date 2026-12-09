@@ -18,6 +18,7 @@ Each item has a status: **settled** (the spec left it open and the build chose) 
 - **not done:** the real Keychain code has not been run by the build (its test needs `M365_MCP_KEYCHAIN_TEST=1`), nor a sign-in to a real tenant.
 
 - **differs (by hand, after the build):** a client id is built in after all, as the default: Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`), Microsoft's own public client that every tenant has. The user wants to sign in with an existing account and register nothing. An organization's own app id (`client-id`) still overrides it. Whether a tenant asks for admin consent for `Chat.Read`/`ChatMessage.Send` stays the tenant's policy.
+- **differs (by hand, after the build):** with no `M365_MCP_LAUNCHER`, the "not signed in" text names the running copy: its interpreter and the `server.py` beside the package, prefixed with the settings a sign-in depends on (`M365_MCP_CLIENT_ID`, `_TENANT`, `_TOOLS`, `_STORE`) when set. aart-cli's `launch.sh` passes no arguments on, so `launch.sh login` would start the server, and `python -m m365_mcp` names no package outside a checkout.
 
 ## Why
 

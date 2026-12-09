@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -65,6 +66,20 @@ def scopes_for(groups: frozenset[str]) -> list[str]:
     for group in sorted(groups):
         scopes.extend(s for s in GROUP_SCOPES[group] if s not in scopes)
     return scopes
+
+
+# The settings a sign-in depends on: the stored item is per tenant and client, and the scopes per tool set.
+LOGIN_ENV = ("M365_MCP_CLIENT_ID", "M365_MCP_TENANT", "M365_MCP_TOOLS", "M365_MCP_STORE")
+
+
+def default_launcher(python: str, script: str | None, env: Mapping[str, str]) -> str:
+    """The command that starts this very copy: its interpreter and entry file, with the settings it runs with.
+
+    aart-cli's launcher passes no arguments on, so `login` has to name the interpreter and file itself.
+    """
+    entry = f"{shlex.quote(python)} {shlex.quote(script)}" if script else f"{shlex.quote(python)} -m m365_mcp"
+    settings = [f"{name}={shlex.quote(env[name].strip())}" for name in LOGIN_ENV if env.get(name, "").strip()]
+    return " ".join([*settings, entry])
 
 
 def not_signed_in_text(launcher: str | None) -> str:

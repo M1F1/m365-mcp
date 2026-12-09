@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sys
 import time
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from m365_mcp import auth
 from m365_mcp.auth import Tokens
 from m365_mcp.common import Failure, Json, get_str
-from m365_mcp.config import Settings, not_signed_in_text, scopes_for, settings_from_env
+from m365_mcp.config import Settings, default_launcher, not_signed_in_text, scopes_for, settings_from_env
 from m365_mcp.graph import call_graph
 from m365_mcp.protocol import ServerState, ToolOutcome, handle_line
 from m365_mcp.store import Store, make_store
@@ -136,6 +138,12 @@ def status(settings: Settings, store: Store) -> int:
     return 0
 
 
+def entry_script() -> str | None:
+    # Edge: files. server.py beside the package, in a checkout and in aart-cli's payload alike.
+    script = Path(__file__).resolve().parent.parent / "server.py"
+    return str(script) if script.is_file() else None
+
+
 def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     # Edge: process entry
     environ = os.environ if env is None else env
@@ -148,6 +156,10 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
         return 2
+    if settings.launcher is None:
+        settings = dataclasses.replace(
+            settings, launcher=default_launcher(sys.executable, entry_script(), environ)
+        )
     store = make_store(environ, settings.tenant, settings.client_id)
     if command == "login":
         return login(settings, store)

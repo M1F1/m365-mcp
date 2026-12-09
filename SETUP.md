@@ -40,12 +40,24 @@ server may write to (comma separated). A chat not in that list is refused by the
 
 ## 3. Sign in (once per person)
 
-Run the installed launcher's Python entry point with the `login` command, with the same inputs in
-its environment. From a source checkout:
+The simplest way: ask your agent to call any m365 tool (or `whoami`). Until you are signed in it
+answers with the exact command for the copy that is installed, for example:
+
+```text
+not signed in: run /…/m365-mcp/runtime/.venv/bin/python /…/m365-mcp/payload/server.py login
+```
+
+Run that line in a terminal. It names that copy's own Python and entry file (aart-cli's launcher
+passes no arguments on), and the settings that change the sign-in (`client-id`, `tenant`, `tools`)
+when they are not the defaults. From a source checkout the same works:
 
 ```sh
 python -m m365_mcp login
 ```
+
+The stored sign-in is per tenant and client id, not per copy: signing in from a checkout serves an
+installed copy with the same settings too. macOS may ask once whether that copy's Python may read the
+Keychain item; allow it.
 
 Open the address it prints, enter the code, and sign in. Then check:
 

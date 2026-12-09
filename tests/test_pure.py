@@ -6,7 +6,14 @@ import json
 
 from m365_mcp import auth
 from m365_mcp.common import Failure, Json
-from m365_mcp.config import GRAPH_CLI_CLIENT_ID, Settings, not_signed_in_text, scopes_for, settings_from_env
+from m365_mcp.config import (
+    GRAPH_CLI_CLIENT_ID,
+    Settings,
+    default_launcher,
+    not_signed_in_text,
+    scopes_for,
+    settings_from_env,
+)
 from m365_mcp.graph import build_url, graph_error_text, retry_delay, should_retry
 from m365_mcp.protocol import ServerState, ToolOutcome, handle_line, handle_message
 from m365_mcp.text import html_to_text
@@ -74,6 +81,20 @@ def test_scopes_per_group() -> None:
     both = scopes_for(frozenset({"teams-read", "teams-send"}))
     assert both == ["offline_access", "User.Read", "Chat.Read", "ChatMessage.Send"]
     assert not any("Mail" in s for s in both)
+
+
+def test_default_launcher_names_this_copy_and_its_settings() -> None:
+    assert default_launcher("/v/bin/python", "/p/server.py", {}) == "/v/bin/python /p/server.py"
+    assert default_launcher("/v/bin/python", None, {}) == "/v/bin/python -m m365_mcp"
+    env = {
+        "M365_MCP_TENANT": "contoso.com",
+        "M365_MCP_TOOLS": "teams-read,teams-send",
+        "M365_MCP_SEND_CHATS": "c1",
+    }
+    assert default_launcher("/a b/python", "/p/server.py", env) == (
+        "M365_MCP_TENANT=contoso.com M365_MCP_TOOLS=teams-read,teams-send '/a b/python' /p/server.py"
+    )
+    assert default_launcher("/py", "/s.py", {"M365_MCP_CLIENT_ID": " "}) == "/py /s.py"
 
 
 def test_not_signed_in_text() -> None:

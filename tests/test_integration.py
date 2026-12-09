@@ -164,6 +164,15 @@ def test_not_signed_in_is_an_error_result(tmp_path: Path) -> None:
         assert not [s for s in srv.fake.seen if s.path.endswith("devicecode")]  # never starts a flow
 
 
+def test_not_signed_in_names_this_copy(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        responses, _ = rpc_session(env_for(srv.url, tmp_path), [call("whoami", {})])
+        text = text_of(responses[1])
+        server = str(Path(__file__).resolve().parent.parent / "server.py")
+        assert text.startswith("not signed in: run ") and text.endswith(f"{server} login")
+        assert "M365_MCP_CLIENT_ID=client-1" in text
+
+
 def test_read_tools(tmp_path: Path) -> None:
     with running_fake() as srv:
         env = logged_in(srv.url, tmp_path)
