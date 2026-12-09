@@ -13,6 +13,9 @@ class Failure:
     """An expected failure, with text that is safe to show (never a token)."""
 
     text: str
+    kind: str = (
+        "error"  # "error", "refused" (the login server said no) or "unfinished" (the person did not finish)
+    )
 
 
 def get_obj(data: Json, key: str) -> JsonObject:

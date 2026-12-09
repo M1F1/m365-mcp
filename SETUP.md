@@ -69,5 +69,21 @@ python -m m365_mcp logout    # delete the stored tokens
 Until signed in, every tool returns an error asking you to run `login`. The server never starts a
 sign-in by itself. If you enable another tool group later, run `login` again to consent to its scopes.
 
+Each command also takes `--json` for scripts. Exit codes: `status` 0 signed in, 3 not signed in,
+1 unknown; `login` 0 signed in, 3 not finished; `logout` 0 done; 2 is a configuration error for all.
+
+## 4. Before you uninstall
+
+**Uninstalling does not sign out.** aart-cli removes the server but does not know the Keychain item,
+so the sign-in stays behind. Before uninstalling, run `logout` with the installed copy (the command
+of section 3, with `logout` in place of `login`):
+
+```sh
+/…/m365-mcp/runtime/.venv/bin/python /…/m365-mcp/payload/server.py logout
+```
+
+Or, afterwards, delete the Keychain item with service `m365-mcp` and account `<tenant>/<client id>`
+in Keychain Access; on Linux, delete the file under `$XDG_STATE_HOME/m365-mcp/`.
+
 Tokens are kept in the macOS login Keychain (service `m365-mcp`), or on Linux in a mode 0600 file
 under `$XDG_STATE_HOME/m365-mcp/` (default `~/.local/state/m365-mcp/`), which is weaker than a keychain.

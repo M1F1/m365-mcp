@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from m365_mcp import auth
+from m365_mcp import account, auth
 from m365_mcp.common import Failure, Json
 from m365_mcp.config import (
     GRAPH_CLI_CLIENT_ID,
@@ -392,3 +392,59 @@ def test_tokens_roundtrip() -> None:
     assert auth.tokens_from_json(auth.tokens_to_json(t)) == t
     assert auth.tokens_from_json("not json") is None
     assert auth.tokens_from_json("{}") is None
+
+
+# ---- the account commands' contract ----------------------------------------------------------
+
+
+def test_exit_codes() -> None:
+    assert [account.status_exit_code(s) for s in ("signed_in", "not_signed_in", "unknown")] == [0, 3, 1]
+    assert [account.login_exit_code(k) for k in (None, "unfinished", "error", "refused")] == [0, 3, 1, 1]
+
+
+def test_unfinished_sign_in_is_marked() -> None:
+    for code in ("expired_token", "authorization_declined", "access_denied"):
+        failed = auth.interpret_poll(400, {"error": code}, 5.0, 0)
+        assert isinstance(failed, Failure) and failed.kind == "unfinished"
+    other = auth.interpret_poll(400, {"error": "invalid_client"}, 5.0, 0)
+    assert isinstance(other, Failure) and other.kind == "error"
+
+
+def test_refusal_kind() -> None:
+    assert [auth.refusal_kind(s) for s in (400, 401, 429, 500, 503)] == [
+        "refused",
+        "refused",
+        "error",
+        "error",
+        "error",
+    ]
+
+
+def test_status_object() -> None:
+    who = account.account_object("Adele", "a@x")
+    data = account.status_object("signed_in", who, "t", "c", "A B", [], 0.0, "cmd login", "signed in")
+    assert data == {
+        "signed_in": True,
+        "state": "signed_in",
+        "account": who,
+        "tenant": "t",
+        "client_id": "c",
+        "scopes": ["A", "B"],
+        "missing_scopes": [],
+        "expires_at": "1970-01-01T00:00:00Z",
+        "login": "cmd login",
+        "detail": "signed in",
+    }
+    off = account.status_object("unknown", who, "t", "c", "", ["X"], None, "l", "d")
+    assert isinstance(off, dict) and off["account"] is None and off["signed_in"] is False
+    assert off["expires_at"] is None and off["scopes"] == []
+
+
+def test_login_and_logout_objects() -> None:
+    assert account.login_object(False, None, "") == {"signed_in": False, "account": None, "scopes": []}
+    assert account.logout_object(True) == {"signed_out": True, "had_sign_in": True}
+    assert account.render({"a": "é"}) == '{"a": "é"}'
+
+
+def test_missing_from_without_a_sign_in() -> None:
+    assert auth.missing_from("", ["offline_access", "User.Read"]) == ["User.Read"]

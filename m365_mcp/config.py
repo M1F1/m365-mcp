@@ -82,6 +82,9 @@ def default_launcher(python: str, script: str | None, env: Mapping[str, str]) ->
     return " ".join([*settings, entry])
 
 
+def login_command(launcher: str | None) -> str:
+    return f"{launcher} login" if launcher else "python -m m365_mcp login"
+
+
 def not_signed_in_text(launcher: str | None) -> str:
-    command = f"{launcher} login" if launcher else "python -m m365_mcp login"
-    return f"not signed in: run {command}"
+    return f"not signed in: run {login_command(launcher)}"

@@ -13,6 +13,7 @@ from m365_mcp.graph import http_send
 
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_MARGIN_S = 300.0
+EXPIRED_TEXT = "sign-in failed: the code expired before it was entered; run login again"
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,11 @@ def error_text(data: Json) -> str:
     return f"sign-in failed: {code}"
 
 
+def refusal_kind(status: int) -> str:
+    """A 4xx other than 429 from the login server is a refusal; anything else leaves the state unknown."""
+    return "refused" if 400 <= status < 500 and status != 429 else "error"
+
+
 def parse_device_code(status: int, data: Json) -> DeviceCode | Failure:
     if status != 200:
         return Failure(error_text(data))
@@ -113,9 +119,9 @@ def interpret_poll(status: int, data: Json, interval: float, now: float) -> Poll
     if code == "slow_down":
         return Pending(interval + 5.0)
     if code == "expired_token":
-        return Failure("sign-in failed: the code expired before it was entered; run login again")
+        return Failure(EXPIRED_TEXT, "unfinished")
     if code in ("authorization_declined", "access_denied"):
-        return Failure("sign-in failed: the request was declined")
+        return Failure("sign-in failed: the request was declined", "unfinished")
     return Failure(error_text(data))
 
 
@@ -124,7 +130,11 @@ def needs_refresh(tokens: Tokens, now: float) -> bool:
 
 
 def missing_scopes(tokens: Tokens, required: list[str]) -> list[str]:
-    granted = {s.rsplit("/", 1)[-1].lower() for s in tokens.scope.split()}
+    return missing_from(tokens.scope, required)
+
+
+def missing_from(scope: str, required: list[str]) -> list[str]:
+    granted = {s.rsplit("/", 1)[-1].lower() for s in scope.split()}
     return [s for s in required if s != "offline_access" and s.lower() not in granted]
 
 
@@ -202,7 +212,7 @@ def wait_for_tokens(
         if isinstance(result, Failure):
             return result
         interval = result.interval
-    return Failure("sign-in failed: the code expired before it was entered; run login again")
+    return Failure(EXPIRED_TEXT, "unfinished")
 
 
 def refresh_tokens(
@@ -216,5 +226,5 @@ def refresh_tokens(
         return posted
     status, data = posted
     if status != 200:
-        return Failure(error_text(data))
+        return Failure(error_text(data), refusal_kind(status))
     return parse_tokens(data, now, previous_refresh=tokens.refresh_token)

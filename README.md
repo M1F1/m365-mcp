@@ -38,6 +38,23 @@ Only tools of enabled groups are listed or callable, and only their scopes are r
 With aart-cli (`aart-cli.yaml`, harnesses `claude` and `opencode`, platforms `darwin` and `linux`).
 Inputs and the one manual step, `login`, are in [SETUP.md](SETUP.md).
 
+## Account commands
+
+`python -m m365_mcp login | logout | status`, each with `--json` (one JSON object on stdout; the
+device code prompt of `login` then goes to stderr). Exit codes, for installers and health checks:
+
+| command | 0 | 3 | 2 | 1 |
+|---|---|---|---|---|
+| `status` | signed in, scopes cover the enabled groups | not signed in (nothing stored, scopes missing, refresh refused) | configuration error | state unknown (network, Graph error) |
+| `login` | signed in | not finished (code expired or declined) | configuration error | anything else |
+| `logout` | signed out (also when there was no sign-in) | | configuration error | the store could not be changed |
+
+No output of any command holds a token.
+
+**Uninstalling does not sign out.** The installer does not know the Keychain item, so run `logout`
+with the installed copy before uninstalling (command in [SETUP.md](SETUP.md)), or delete the Keychain
+item `m365-mcp` / `<tenant>/<client id>` afterwards (on Linux, the file under `$XDG_STATE_HOME/m365-mcp/`).
+
 ## Settings
 
 | variable | meaning | default |

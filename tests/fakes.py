@@ -68,6 +68,8 @@ def respond(fake: Fake, seen: Seen) -> Reply:
             if fake.options.get("refresh_fail"):
                 return 400, {}, {"error": "invalid_grant", "error_description": "gone"}
             return 200, {}, _tokens(str(fake.options.get("scope", ALL_SCOPES)))
+        if fake.options.get("login_error"):
+            return 400, {}, {"error": str(fake.options["login_error"])}
         if count == 1:
             return 400, {}, {"error": "authorization_pending"}
         return 200, {}, _tokens(str(fake.options.get("scope", ALL_SCOPES)))

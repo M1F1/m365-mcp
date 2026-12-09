@@ -37,9 +37,9 @@ def env_for(url: str, state: Path, **extra: str) -> dict[str, str]:
     }
 
 
-def run_cli(command: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run_cli(command: str, env: dict[str, str], *flags: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "m365_mcp", command],
+        [sys.executable, "-m", "m365_mcp", command, *flags],
         env=env,
         cwd=ROOT,
         capture_output=True,
@@ -128,7 +128,102 @@ def test_login_status_logout(tmp_path: Path) -> None:
         assert run_cli("logout", env).returncode == 0
         assert not list((tmp_path / "m365-mcp").glob("*.json"))
         again = run_cli("status", env)
-        assert again.returncode == 1 and "not signed in" in again.stdout
+        assert again.returncode == 3 and "not signed in" in again.stdout
+
+
+def one_object(done: subprocess.CompletedProcess[str]) -> dict[str, Json]:
+    """stdout holds exactly one JSON object and nothing else."""
+    data = json.loads(done.stdout)
+    assert isinstance(data, dict) and done.stdout.count("\n") == 1
+    return data
+
+
+def test_json_contract(tmp_path: Path) -> None:
+    outputs: list[str] = []
+    with running_fake() as srv:
+        env = env_for(srv.url, tmp_path)
+        out = run_cli("status", env, "--json")
+        outputs.append(out.stdout + out.stderr)
+        data = one_object(out)
+        assert out.returncode == 3 and data["state"] == "not_signed_in" and data["signed_in"] is False
+        assert data["account"] is None and data["expires_at"] is None and data["tenant"] == "contoso"
+        assert data["missing_scopes"] == ["User.Read", "Chat.Read"]
+        assert isinstance(data["login"], str) and data["login"].endswith(" login")
+
+        gone = run_cli("logout", env, "--json")
+        outputs.append(gone.stdout + gone.stderr)
+        assert gone.returncode == 0 and one_object(gone) == {"signed_out": True, "had_sign_in": False}
+
+        done = run_cli("login", env, "--json")
+        outputs.append(done.stdout + done.stderr)
+        signed = one_object(done)
+        assert done.returncode == 0 and signed["signed_in"] is True
+        assert signed["account"] == {"displayName": "Adele Vance", "userPrincipalName": "AdeleV@contoso.com"}
+        assert "ABCD-1234" in done.stderr and "ABCD-1234" not in done.stdout
+
+        out = run_cli("status", env, "--json")
+        outputs.append(out.stdout + out.stderr)
+        data = one_object(out)
+        assert out.returncode == 0 and data["state"] == "signed_in" and data["signed_in"] is True
+        assert data["account"] == signed["account"] and data["missing_scopes"] == []
+        assert isinstance(data["expires_at"], str) and data["expires_at"].endswith("Z")
+        scopes = data["scopes"]
+        assert isinstance(scopes, list) and "Chat.Read" in scopes
+
+        wider = run_cli("status", {**env, "M365_MCP_TOOLS": "teams-read,teams-send"}, "--json")
+        outputs.append(wider.stdout + wider.stderr)
+        assert wider.returncode == 0  # the fake grants every scope
+
+        out = run_cli("logout", env, "--json")
+        outputs.append(out.stdout + out.stderr)
+        assert out.returncode == 0 and one_object(out) == {"signed_out": True, "had_sign_in": True}
+    for text in outputs:
+        for mark in MARKS:
+            assert mark not in text, text
+
+
+def test_status_exit_codes(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = logged_in(srv.url, tmp_path, M365_MCP_TOOLS="teams-read")
+        # scopes missing: not signed in (3)
+        narrow = {**env, "M365_MCP_TOOLS": "teams-read,teams-send"}
+        with running_fake({"scope": "User.Read Chat.Read"}) as narrow_srv:
+            env2 = logged_in(narrow_srv.url, tmp_path / "n", M365_MCP_TOOLS="teams-read")
+            out = run_cli("status", {**env2, "M365_MCP_TOOLS": "teams-read,teams-send"}, "--json")
+            data = one_object(out)
+            assert out.returncode == 3 and data["missing_scopes"] == ["ChatMessage.Send"]
+        assert run_cli("status", narrow).returncode == 0
+        # configuration error (2), in both forms
+        bad = {**env, "M365_MCP_TOOLS": "nope"}
+        assert run_cli("status", bad).returncode == 2
+        assert run_cli("status", bad, "--json").returncode == 2
+        assert run_cli("status", env, "--bogus").returncode == 2
+    # Graph unreachable: the state is unknown (1)
+    down = {**env, "M365_MCP_GRAPH_URL": "http://127.0.0.1:1", "M365_MCP_LOGIN_URL": "http://127.0.0.1:1"}
+    out = run_cli("status", down, "--json")
+    assert out.returncode == 1 and one_object(out)["state"] == "unknown"
+    assert one_object(out)["account"] is None
+
+
+def test_status_refused_refresh_is_not_signed_in_and_unreachable_is_unknown(tmp_path: Path) -> None:
+    with running_fake({"refresh_fail": 1}) as srv:
+        env = env_for(srv.url, tmp_path)
+        seed(tmp_path / "m365-mcp" / "contoso_client-1.json", expires_at=0.0)
+        out = run_cli("status", env, "--json")
+        assert out.returncode == 3 and one_object(out)["state"] == "not_signed_in"
+    down = {**env, "M365_MCP_LOGIN_URL": "http://127.0.0.1:1"}
+    out = run_cli("status", down, "--json")
+    assert out.returncode == 1 and one_object(out)["state"] == "unknown"
+
+
+def test_login_not_finished_exits_3(tmp_path: Path) -> None:
+    with running_fake({"login_error": "expired_token"}) as srv:
+        env = env_for(srv.url, tmp_path)
+        out = run_cli("login", env, "--json")
+        assert out.returncode == 3 and one_object(out)["signed_in"] is False
+        assert not list((tmp_path / "m365-mcp").glob("*.json"))
+    with running_fake({"login_error": "invalid_client"}) as srv:
+        assert run_cli("login", env_for(srv.url, tmp_path)).returncode == 1
 
 
 # ---- tools over stdio ------------------------------------------------------------------------
@@ -317,6 +412,24 @@ def test_no_token_in_any_result_log_or_error(tmp_path: Path, capsys: pytest.Capt
         texts.append(run("teams_read_messages", {"chat_id": CHAT_ID}).text)
         texts.append(cli.whoami_text(settings_from_env(env_for(srv.url, tmp_path)), ACCESS).__repr__())
     texts.append(capsys.readouterr().err)
+    # the account commands, in process, with and without --json: every byte they print
+    options: list[tuple[bool, dict[str, int | str]]] = [
+        (False, {}),
+        (True, {"graph_error": 1, "refresh_fail": 1}),
+    ]
+    for failing, fake_options in options:
+        with running_fake(fake_options) as srv:
+            settings = settings_from_env(env_for(srv.url, tmp_path))
+            store = file_store(tmp_path / "acct.json")
+            seed(tmp_path / "acct.json", expires_at=0.0 if failing else 1e9)
+            for as_json in (False, True):
+                cli.status(settings, store, as_json, lambda: 1000.0)
+            cli.login(settings, store, True)
+            cli.login(settings, store, False)
+            cli.logout(store, True)
+            cli.logout(store, False)
+            captured = capsys.readouterr()
+            texts += [captured.out, captured.err]
     for text in texts:
         for mark in MARKS:
             assert mark not in text, text
