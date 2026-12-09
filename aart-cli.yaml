@@ -90,6 +90,19 @@ inputs:
       label: Prefix for sent messages
       description: Put in front of every sent message so people can see an agent wrote it. Unset means [agent].
 
+# aart-cli drives the sign-in through these commands of server.py (exit 0 signed in, 3 not, 2 config error).
+account:
+  summary: Microsoft 365 sign-in (device code)
+  commands:
+    status:
+      - status
+      - --json
+    login:
+      - login
+    logout:
+      - logout
+      - --json
+
 smoke_test:
   tool: whoami
   read_only: true
