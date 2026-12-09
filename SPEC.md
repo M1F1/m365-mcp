@@ -68,6 +68,24 @@ It is installed with aart-cli (`~/code/aart-cli`), which installs reviewed MCP s
 - `logout` deletes the stored tokens;
 - `status` prints the signed-in account (`displayName`, `userPrincipalName`) and the granted scopes, never a token.
 
+**The account commands as a contract** (for installers such as aart-cli, which run them in setup, health checks and uninstall without touching a token):
+
+| command | exit 0 | exit 3 | exit 2 | exit 1 |
+|---|---|---|---|---|
+| `status` | signed in, and the stored sign-in covers the enabled groups' scopes | not signed in: nothing stored, scopes missing, or the refresh was refused | configuration error | anything else (network, Graph error): the state is unknown |
+| `login` | signed in | the person did not finish (`expired_token`, `authorization_declined`) | configuration error | anything else |
+| `logout` | the stored sign-in is gone (also when there was none) | | configuration error | the store could not be changed |
+
+- `--json` on each prints one JSON object on stdout and nothing else there (the device code prompt of `login` goes to stderr then):
+  - `status`: `{"signed_in": bool, "state": "signed_in"|"not_signed_in"|"unknown", "account": {"displayName", "userPrincipalName"} | null, "tenant", "client_id", "scopes": [...], "missing_scopes": [...], "expires_at": ISO time | null, "login": "<the command that signs this copy in>", "detail": str}`. `account` comes from `GET /me` and is `null` when not signed in or unknown.
+  - `login`: `{"signed_in": bool, "account": … | null, "scopes": [...]}`.
+  - `logout`: `{"signed_out": true, "had_sign_in": bool}`.
+- `login` names the copy and settings like the "not signed in" text does (`default_launcher`).
+- No output of any command ever holds a token; the token test covers the `--json` outputs too.
+- The plain (non-JSON) output stays as it is, with the exit codes above.
+
+**Uninstalling does not sign out.** An installer that removes the server (aart-cli `consume uninstall`) does not know the Keychain item. README and SETUP say so and give the command: run `logout` with the installed copy before uninstalling, or delete the Keychain item `m365-mcp` / `<tenant>/<client id>` afterwards.
+
 **Tokens:**
 - **macOS:** the refresh token and access token are stored in the login Keychain, through the Security framework (`ctypes`: `SecItemAdd`, `SecItemUpdate`, `SecItemCopyMatching`, `SecItemDelete`), as a generic password with service `m365-mcp` and account `<tenant>/<client id>`. A token is never put on a command line, in a log or in a tool result.
 - **Linux:** a file with mode 0600 under `$XDG_STATE_HOME/m365-mcp/` (default `~/.local/state/m365-mcp/`). The README says this is weaker than a keychain.
