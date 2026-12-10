@@ -86,7 +86,7 @@ It is installed with aart-cli (`~/code/aart-cli`), which installs reviewed MCP s
 - No output of any command ever holds a token; the token test covers the `--json` outputs too.
 - The plain (non-JSON) output stays as it is, with the exit codes above.
 
-**Uninstalling does not sign out.** An installer that removes the server (aart-cli `consume uninstall`) does not know the Keychain item. README and SETUP say so and give the command: run `logout` with the installed copy before uninstalling, or delete the Keychain item `m365-mcp` / `<tenant>/<client id>` afterwards.
+**Uninstalling does not sign out** (true before aart-cli 0.34; since 0.34 the manifest's `account` block lets aart-cli run `logout` at uninstall, see README). An installer that removes the server (aart-cli `consume uninstall`) does not know the Keychain item. README and SETUP say so and give the command: run `logout` with the installed copy before uninstalling, or delete the Keychain item `m365-mcp` / `<tenant>/<client id>` afterwards.
 
 **Tokens:**
 - **macOS:** the refresh token and access token are stored in the login Keychain, through the Security framework (`ctypes`: `SecItemAdd`, `SecItemUpdate`, `SecItemCopyMatching`, `SecItemDelete`), as a generic password with service `m365-mcp` and account `<tenant>/<client id>`. A token is never put on a command line, in a log or in a tool result.

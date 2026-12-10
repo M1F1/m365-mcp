@@ -40,50 +40,46 @@ server may write to (comma separated). A chat not in that list is refused by the
 
 ## 3. Sign in (once per person)
 
-The simplest way: ask your agent to call any m365 tool (or `whoami`). Until you are signed in it
-answers with the exact command for the copy that is installed, for example:
+aart-cli 0.34 runs the server's own `login` for you, in a terminal:
+
+```sh
+aart-cli consume setup <alias>/mcp/m365-mcp --profile <claude|opencode> --scope <project|user> --yes
+```
+
+It prints an address and a code: open the address, enter the code, sign in. Until then
+`aart-cli consume mcp test` reports the installation as `NOT CONFIGURED: not signed in` and names
+that exact command, and `aart-cli doctor` and `consume status` show the sign-in state. aart-cli reads
+only the commands' exit codes; it never sees a token.
+
+The stored sign-in is per tenant and client id, not per copy: installations with the same settings
+(say, one for claude and one for opencode) share it, and aart-cli says so when you install the second.
+macOS may ask once whether that copy's Python may read the Keychain item; allow it.
+
+Without aart-cli, or to check by hand, the server has the same commands. Any m365 tool, until you
+are signed in, answers with the exact line for the installed copy, for example:
 
 ```text
 not signed in: run /…/m365-mcp/runtime/.venv/bin/python /…/m365-mcp/payload/server.py login
 ```
 
-Run that line in a terminal. It names that copy's own Python and entry file (aart-cli's launcher
-passes no arguments on), and the settings that change the sign-in (`client-id`, `tenant`, `tools`)
-when they are not the defaults. From a source checkout the same works:
+From a source checkout:
 
 ```sh
 python -m m365_mcp login
-```
-
-The stored sign-in is per tenant and client id, not per copy: signing in from a checkout serves an
-installed copy with the same settings too. macOS may ask once whether that copy's Python may read the
-Keychain item; allow it.
-
-Open the address it prints, enter the code, and sign in. Then check:
-
-```sh
 python -m m365_mcp status    # account and granted scopes, never a token
 python -m m365_mcp logout    # delete the stored tokens
 ```
 
-Until signed in, every tool returns an error asking you to run `login`. The server never starts a
-sign-in by itself. If you enable another tool group later, run `login` again to consent to its scopes.
+The server never starts a sign-in by itself. If you enable another tool group later, sign in again
+to consent to its scopes.
 
 Each command also takes `--json` for scripts. Exit codes: `status` 0 signed in, 3 not signed in,
 1 unknown; `login` 0 signed in, 3 not finished; `logout` 0 done; 2 is a configuration error for all.
+These are the codes aart-cli reads.
 
-## 4. Before you uninstall
+## 4. Uninstalling
 
-**Uninstalling does not sign out.** aart-cli removes the server but does not know the Keychain item,
-so the sign-in stays behind. Before uninstalling, run `logout` with the installed copy (the command
-of section 3, with `logout` in place of `login`):
-
-```sh
-/…/m365-mcp/runtime/.venv/bin/python /…/m365-mcp/payload/server.py logout
-```
-
-Or, afterwards, delete the Keychain item with service `m365-mcp` and account `<tenant>/<client id>`
-in Keychain Access; on Linux, delete the file under `$XDG_STATE_HOME/m365-mcp/`.
-
-Tokens are kept in the macOS login Keychain (service `m365-mcp`), or on Linux in a mode 0600 file
-under `$XDG_STATE_HOME/m365-mcp/` (default `~/.local/state/m365-mcp/`), which is weaker than a keychain.
+`aart-cli consume uninstall` signs out first (the review says "Signed out before removal"), unless
+another installation of m365-mcp stays: then the sign-in is kept for it, and the review says so.
+If that sign-out fails, aart-cli says so and gives the command; run it, or delete the Keychain item
+with service `m365-mcp` and account `<tenant>/<client id>`.

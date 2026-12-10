@@ -35,8 +35,9 @@ Only tools of enabled groups are listed or callable, and only their scopes are r
 
 ## Install
 
-With aart-cli (`aart-cli.yaml`, harnesses `claude` and `opencode`, platforms `darwin` and `linux`).
-Inputs and the one manual step, `login`, are in [SETUP.md](SETUP.md).
+With aart-cli **0.34.0 or newer** (`aart-cli.yaml`, harnesses `claude` and `opencode`, platforms
+`darwin` and `linux`). The manifest declares the server's own sign-in commands (`account`), which
+aart-cli 0.33 and older refuse. Inputs and the one manual step, signing in, are in [SETUP.md](SETUP.md).
 
 ## Account commands
 
@@ -51,9 +52,10 @@ device code prompt of `login` then goes to stderr). Exit codes, for installers a
 
 No output of any command holds a token.
 
-**Uninstalling does not sign out.** The installer does not know the Keychain item, so run `logout`
-with the installed copy before uninstalling (command in [SETUP.md](SETUP.md)), or delete the Keychain
-item `m365-mcp` / `<tenant>/<client id>` afterwards (on Linux, the file under `$XDG_STATE_HOME/m365-mcp/`).
+**Uninstalling signs out.** aart-cli 0.34 runs `logout` before it removes the last installation of
+m365-mcp, and keeps the sign-in while another installation stays. Installed some other way, run
+`logout` yourself, or delete the Keychain item `m365-mcp` / `<tenant>/<client id>` (on Linux, the
+file under `$XDG_STATE_HOME/m365-mcp/`).
 
 ## Settings
 
