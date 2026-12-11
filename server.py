@@ -1,4 +1,4 @@
-"""Entry point for aart-cli's launcher: python server.py [serve|login|logout|status]."""
+"""Entry point for an installer's launcher, or a person: python server.py [serve|login|logout|status]."""
 
 import sys
 
