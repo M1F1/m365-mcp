@@ -232,7 +232,7 @@ def logout(store: Store, as_json: bool = False) -> int:
 
 
 def entry_script() -> str | None:
-    # Edge: files. server.py beside the package, in a checkout and in aart-cli's payload alike.
+    # Edge: files. server.py beside the package, in a checkout and in an installer's payload alike.
     script = Path(__file__).resolve().parent.parent / "server.py"
     return str(script) if script.is_file() else None
 

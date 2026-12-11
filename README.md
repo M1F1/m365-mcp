@@ -35,9 +35,57 @@ Only tools of enabled groups are listed or callable, and only their scopes are r
 
 ## Install
 
-With aart-cli **0.34.0 or newer** (`aart-cli.yaml`, harnesses `claude` and `opencode`, platforms
-`darwin` and `linux`). The manifest declares the server's own sign-in commands (`account`), which
-aart-cli 0.33 and older refuse. Inputs and the one manual step, signing in, are in [SETUP.md](SETUP.md).
+There are two ways. aart-cli is one way to install m365-mcp, not a requirement.
+
+### By hand, any MCP client
+
+Clone the repository. It needs Python 3.10 or newer and nothing else (check `python3 --version`).
+Register a stdio server with the command `python3 /path/to/m365-mcp/server.py` (or
+`python3 -m m365_mcp`, run from the checkout) and the `M365_MCP_*` [settings](#settings) as
+environment variables.
+
+Claude Code:
+
+```sh
+claude mcp add m365-mcp -s user -e M365_MCP_TOOLS=teams-read -- python3 /path/to/m365-mcp/server.py
+```
+
+OpenCode, in `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "m365-mcp": {
+      "type": "local",
+      "command": ["python3", "/path/to/m365-mcp/server.py"],
+      "environment": { "M365_MCP_TOOLS": "teams-read" }
+    }
+  }
+}
+```
+
+Then sign in with the same settings:
+
+```sh
+M365_MCP_TOOLS=teams-read python3 /path/to/m365-mcp/server.py login
+```
+
+To uninstall, run `logout` with the same settings and remove the entry (`claude mcp remove m365-mcp`,
+or delete it from `opencode.json`).
+
+### With aart-cli 0.35.0 or newer
+
+`aart-cli.yaml` is an optional file that only aart-cli reads (harnesses `claude` and `opencode`,
+platforms `darwin` and `linux`). aart-cli 0.34 and older refuse its `choices` and `empty_means` fields
+(`config input contains unknown field 'choices'`). With 0.35, `tools` is chosen from a list, and every
+value can be set later, in the TUI's User Variables screen or with:
+
+```sh
+aart-cli consume inputs set lab/mcp/m365-mcp send-chats=<chat id>,<chat id>
+```
+
+Inputs and signing in through aart-cli are in [SETUP.md](SETUP.md).
 
 ## Account commands
 
@@ -52,8 +100,8 @@ device code prompt of `login` then goes to stderr). Exit codes, for installers a
 
 No output of any command holds a token.
 
-**Uninstalling signs out.** aart-cli 0.34 runs `logout` before it removes the last installation of
-m365-mcp, and keeps the sign-in while another installation stays. Installed some other way, run
+**Uninstalling with aart-cli signs out.** aart-cli runs `logout` before it removes the last installation of
+m365-mcp, and keeps the sign-in while another installation stays. Installed by hand, run
 `logout` yourself, or delete the Keychain item `m365-mcp` / `<tenant>/<client id>` (on Linux, the
 file under `$XDG_STATE_HOME/m365-mcp/`).
 

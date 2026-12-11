@@ -68,6 +68,13 @@ inputs:
     inject:
       type: environment
       variable: M365_MCP_TOOLS
+    choices:
+      multiple: true
+      options:
+        - value: teams-read
+          label: Read Teams chats
+        - value: teams-send
+          label: Send to chosen Teams chats
     help:
       label: Tool groups
       description: Comma list of groups to enable, teams-read and teams-send. Only their scopes are requested.
@@ -80,6 +87,7 @@ inputs:
     help:
       label: Chats the server may send to
       description: Comma list of chat ids. Empty means no chat at all.
+      empty_means: "none: sending is off (enter chat ids to allow sending to them)"
   - id: send-prefix
     kind: config
     required: false
@@ -89,6 +97,7 @@ inputs:
     help:
       label: Prefix for sent messages
       description: Put in front of every sent message so people can see an agent wrote it. Unset means [agent].
+      empty_means: 'messages start with "[agent] "'
 
 # aart-cli drives the sign-in through these commands of server.py (exit 0 signed in, 3 not, 2 config error).
 account:
