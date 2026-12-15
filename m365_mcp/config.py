@@ -38,7 +38,7 @@ def _split(value: str) -> list[str]:
 
 
 def _prefix(value: str) -> str:
-    """A prefix is separated from the text by whitespace; aart-cli strips a trailing space."""
+    """A prefix is separated from the text by whitespace; an installer may strip a trailing space."""
     return value if not value or value[-1].isspace() else value + " "
 
 
@@ -75,7 +75,7 @@ LOGIN_ENV = ("M365_MCP_CLIENT_ID", "M365_MCP_TENANT", "M365_MCP_TOOLS", "M365_MC
 def default_launcher(python: str, script: str | None, env: Mapping[str, str]) -> str:
     """The command that starts this very copy: its interpreter and entry file, with the settings it runs with.
 
-    aart-cli's launcher passes no arguments on, so `login` has to name the interpreter and file itself.
+    A launcher may pass no arguments on (aart-cli's does not), so `login` names the interpreter and file.
     """
     entry = f"{shlex.quote(python)} {shlex.quote(script)}" if script else f"{shlex.quote(python)} -m m365_mcp"
     settings = [f"{name}={shlex.quote(env[name].strip())}" for name in LOGIN_ENV if env.get(name, "").strip()]
