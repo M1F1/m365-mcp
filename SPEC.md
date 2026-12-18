@@ -23,6 +23,7 @@ Each item has a status: **settled** (the spec left it open and the build chose) 
 
 - **differs (by hand, after the build):** a client id is built in after all, as the default: Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`), Microsoft's own public client that every tenant has. The user wants to sign in with an existing account and register nothing. An organization's own app id (`client-id`) still overrides it. Whether a tenant asks for admin consent for `Chat.Read`/`ChatMessage.Send` stays the tenant's policy.
 - **differs (by hand, after the build):** with no `M365_MCP_LAUNCHER`, the "not signed in" text names the running copy: its interpreter and the `server.py` beside the package, prefixed with the settings a sign-in depends on (`M365_MCP_CLIENT_ID`, `_TENANT`, `_TOOLS`, `_STORE`) when set. aart-cli's `launch.sh` passes no arguments on, so `launch.sh login` would start the server, and `python -m m365_mcp` names no package outside a checkout.
+- **settled:** the `teams-channels` group (read-only, separate because `ChannelMessage.Read.All` needs an administrator's consent) is added after the build. It takes one page like `teams_read_messages` (`next` is information only), and sorts a page newest first itself, by `createdDateTime` parsed as a time (any fraction length; an unreadable time sorts last), since Graph promises no order on the channel endpoints and they take no `$orderby`. `teams_read_messages` keeps Graph's order. `teams_list_teams` and `teams_list_channels` send no query parameters, because those endpoints take no paging parameters, so a very long list is whatever Graph returns in one reply.
 
 ## Why
 
@@ -65,6 +66,7 @@ It is installed with aart-cli (`~/code/aart-cli`), which installs reviewed MCP s
 - `offline_access` and `User.Read` always;
 - Teams read: `Chat.Read`;
 - Teams send: `ChatMessage.Send`;
+- Teams channels: `Team.ReadBasic.All`, `Channel.ReadBasic.All` and `ChannelMessage.Read.All`. Only `ChannelMessage.Read.All` needs an administrator's consent in a tenant; the other two do not. That is why channels are a group of their own: people who only use chats are never asked for it. A stored sign-in that lacks a scope of an enabled group means "sign in again", as for any group;
 - the mail group, later: `Mail.ReadWrite` for drafts only. Never `Mail.Send`: the person sends a draft themselves.
 
 **Commands** (`python -m m365_mcp <command>`):
@@ -116,6 +118,15 @@ It is installed with aart-cli (`~/code/aart-cli`), which installs reviewed MCP s
 - `teams_send_message {chat_id, text}`: `{id, created}`, from `POST /chats/{id}/messages` with `{body: {contentType: "text", content: <prefix><text>}}`.
   - **The allowlist:** a chat not in `M365_MCP_SEND_CHATS` (a comma list of chat ids) is refused, with `isError` and the reason. An empty list means no chat at all. This guards in the server itself, below any client's own rules.
   - **The prefix:** `M365_MCP_SEND_PREFIX`, default `[agent] `, so people can see what an agent wrote.
+
+**`teams-channels`** (read-only; needs an administrator's consent for `ChannelMessage.Read.All`):
+- `teams_list_teams {}`: `{teams: [{id, displayName, description}]}` from `GET /me/joinedTeams` (no query parameters).
+- `teams_list_channels {team_id}`: `{channels: [{id, displayName, description, membershipType}]}` from `GET /teams/{team_id}/channels` (no query parameters). `team_id` comes from `teams_list_teams`.
+- `teams_read_channel {team_id, channel_id, top?: 1..50 = 20}`: `{messages: [...], next?: string}` from `GET /teams/{team_id}/channels/{channel_id}/messages?$top=…`. `channel_id` comes from `teams_list_channels`.
+  - These are the channel's root messages (thread starts). The message shape is that of `teams_read_messages` (plain text, `<at>` kept as `@Name`, system messages left out), plus `subject` when the message has a non-empty one.
+  - The page is sorted newest first by `createdDateTime` in the shaping. No `$orderby` or `$filter` is sent.
+- `teams_read_replies {team_id, channel_id, message_id, top?: 1..50 = 20}`: the same result from `GET /teams/{team_id}/channels/{channel_id}/messages/{message_id}/replies?$top=…`, newest first. `message_id` comes from `teams_read_channel`.
+- The agent reads what the signed-in person can read in their teams' channels.
 
 **The `mail-drafts` group** is out of scope here and named only so that the group mechanism has a second member in the README.
 
