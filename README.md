@@ -10,6 +10,7 @@ Design: [SPEC.md](SPEC.md). Rules for changing it: [AGENTS.md](AGENTS.md).
 |---|---|
 | `teams-read` (default) | `whoami`, `teams_list_chats`, `teams_read_messages` |
 | `teams-send` | `teams_send_message`: only to chats in `M365_MCP_SEND_CHATS`, text prefixed with `M365_MCP_SEND_PREFIX` (default `[agent] `) |
+| `teams-channels` | `teams_list_teams`, `teams_list_channels`, `teams_read_channel`, `teams_read_replies`: read-only; needs an administrator's consent, see [Teams channels](#teams-channels) |
 | `mail-drafts` | later; named here so the group mechanism has a second member |
 
 Only tools of enabled groups are listed or callable, and only their scopes are requested.
@@ -18,7 +19,8 @@ Only tools of enabled groups are listed or callable, and only their scopes are r
 
 - **Nothing to register by default.** Optionally, one public client app registration of your own
   (no secret), with *Allow public client flows* on, and **delegated** Microsoft Graph permissions: `offline_access`, `User.Read`, plus `Chat.Read` for
-  `teams-read` and `ChatMessage.Send` for `teams-send`. Steps are in [SETUP.md](SETUP.md).
+  `teams-read`, `ChatMessage.Send` for `teams-send`, and `Team.ReadBasic.All`, `Channel.ReadBasic.All` and
+  `ChannelMessage.Read.All` for `teams-channels` (only the last needs admin consent). Steps are in [SETUP.md](SETUP.md).
 - **Delegated only:** the server acts as the signed-in person; no app-only access, no `Mail.Send`.
 - **What it talks to:** `https://login.microsoftonline.com` (sign-in) and `https://graph.microsoft.com`
   (Graph). Nothing else. No telemetry, no listening port, no webhooks.
@@ -86,6 +88,27 @@ aart-cli consume inputs set lab/mcp/m365-mcp send-chats=<chat id>,<chat id>
 ```
 
 Inputs and signing in through aart-cli are in [SETUP.md](SETUP.md).
+
+## Teams channels
+
+The `teams-channels` group reads the teams the person has joined, their channels, a channel's thread
+starts and a thread's replies. It is read-only and a group of its own, because `ChannelMessage.Read.All`
+needs an administrator's consent in a tenant: people who only use chats are never asked for it.
+
+By hand first:
+
+- **Enable it:** add `teams-channels` to `M365_MCP_TOOLS` (for example `teams-read,teams-channels`) in
+  the server's registration, then sign in again with the same setting
+  (`M365_MCP_TOOLS=teams-read,teams-channels python3 /path/to/m365-mcp/server.py login`). Until you do,
+  the tools answer `not signed in` with that command.
+- **"Need admin approval" at sign-in:** the tenant has not consented. Ask IT for admin consent to the
+  delegated `Team.ReadBasic.All`, `Channel.ReadBasic.All` and `ChannelMessage.Read.All` for the app in
+  use: Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) by default, or the
+  organization's own registration set as `M365_MCP_CLIENT_ID`.
+- **What the agent gets:** what the signed-in person can read in their teams' channels.
+
+With aart-cli, tick "Read Teams channels (needs IT consent)" in the `tools` input, then sign in again
+(`aart-cli consume setup`). The consent is the same.
 
 ## Account commands
 

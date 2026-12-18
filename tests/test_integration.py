@@ -18,7 +18,7 @@ from m365_mcp.config import settings_from_env
 from m365_mcp.protocol import ToolOutcome
 from m365_mcp.store import file_store
 from tests.fakes import Running, running_fake
-from tests.samples import ACCESS, CHAT_ID, MARKS, REFRESH
+from tests.samples import ACCESS, CHANNEL_ID, CHAT_ID, MARKS, REFRESH, ROOT_MESSAGE_ID, TEAM_ID
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -234,6 +234,10 @@ def test_tools_list_per_group(tmp_path: Path) -> None:
         for groups, expected in (
             ("teams-read", ["whoami", "teams_list_chats", "teams_read_messages"]),
             ("teams-send", ["teams_send_message"]),
+            (
+                "teams-channels",
+                ["teams_list_teams", "teams_list_channels", "teams_read_channel", "teams_read_replies"],
+            ),
         ):
             env = env_for(srv.url, tmp_path, M365_MCP_TOOLS=groups)
             responses, _ = rpc_session(env, [("tools/list", {})])
@@ -293,6 +297,77 @@ def test_read_tools(tmp_path: Path) -> None:
         assert msg_req.query["$top"] == ["3"]
         assert msg_req.auth == f"Bearer {ACCESS}"
         assert not [s for s in srv.fake.seen if s.method == "POST" and s.path.startswith("/chats/")]
+
+
+def test_channel_tools(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        env = logged_in(srv.url, tmp_path, M365_MCP_TOOLS="teams-channels")
+        responses, _ = rpc_session(
+            env,
+            [
+                call("teams_list_teams", {}),
+                call("teams_list_channels", {"team_id": TEAM_ID}),
+                call("teams_read_channel", {"team_id": TEAM_ID, "channel_id": CHANNEL_ID, "top": 7}),
+                call(
+                    "teams_read_replies",
+                    {"team_id": TEAM_ID, "channel_id": CHANNEL_ID, "message_id": ROOT_MESSAGE_ID},
+                ),
+                call("teams_read_channel", {"team_id": TEAM_ID, "channel_id": CHANNEL_ID, "top": 99}),
+                call("teams_read_messages", {"chat_id": CHAT_ID}),
+            ],
+        )
+        assert json.loads(text_of(responses[1]))["teams"][0] == {
+            "id": TEAM_ID,
+            "displayName": "Falcon",
+            "description": "Project Falcon team",
+        }
+        assert json.loads(text_of(responses[2]))["channels"][1]["membershipType"] == "private"
+        root = json.loads(text_of(responses[3]))["messages"]
+        assert root[0]["id"] == ROOT_MESSAGE_ID and root[0]["subject"] == "Release plan"
+        assert root[0]["text"] == "@Adele Vance, please review & reply."
+        replies = json.loads(text_of(responses[4]))["messages"]
+        assert [m["text"] for m in replies] == ["Thanks!", "Done."]
+        assert result_of(responses[5])["isError"] is True and "top must be" in text_of(responses[5])
+        assert result_of(responses[6])["isError"] is True  # teams-read is not enabled
+        gets = [
+            s for s in srv.fake.seen if s.method == "GET" and s.path.startswith(("/me/joined", "/teams/"))
+        ]
+        base = f"/teams/{TEAM_ID}/channels"
+        channel = "19%3A561082c0f3f847a58069deb8eb300807%40thread.skype"
+        assert [(s.path, s.query) for s in gets] == [
+            ("/me/joinedTeams", {}),
+            (base, {}),
+            (f"{base}/{channel}/messages", {"$top": ["7"]}),
+            (f"{base}/{channel}/messages/{ROOT_MESSAGE_ID}/replies", {"$top": ["20"]}),
+        ]
+        assert all(s.auth == f"Bearer {ACCESS}" for s in gets)
+
+
+def test_login_asks_for_scopes_of_both_groups(tmp_path: Path) -> None:
+    with running_fake() as srv:
+        logged_in(srv.url, tmp_path, M365_MCP_TOOLS="teams-read,teams-channels")
+        device = next(s for s in srv.fake.seen if s.path.endswith("/devicecode"))
+        scope = device.body.split("scope=")[1].split("&")[0]
+        assert scope == (
+            "offline_access+User.Read+Team.ReadBasic.All+Channel.ReadBasic.All+ChannelMessage.Read.All+Chat.Read"
+        )
+
+
+def test_signin_without_channel_scopes_asks_to_sign_in_again(tmp_path: Path) -> None:
+    with running_fake({"scope": "User.Read Chat.Read"}) as srv:
+        env = logged_in(srv.url, tmp_path, M365_MCP_TOOLS="teams-read")
+        env["M365_MCP_TOOLS"] = "teams-read,teams-channels"
+        status = run_cli("status", env, "--json")
+        data = json.loads(status.stdout)
+        assert status.returncode == 3
+        assert data["missing_scopes"] == [
+            "Team.ReadBasic.All",
+            "Channel.ReadBasic.All",
+            "ChannelMessage.Read.All",
+        ]
+        responses, _ = rpc_session(env, [call("teams_list_teams", {})])
+        assert result_of(responses[1])["isError"] is True
+        assert text_of(responses[1]).startswith("not signed in: run ") and " login" in text_of(responses[1])
 
 
 def test_send_allowed_and_refused(tmp_path: Path) -> None:

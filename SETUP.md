@@ -22,6 +22,7 @@ An organization that wants its own app on the consent screen registers one **pub
    | always | `offline_access`, `User.Read` |
    | `teams-read` | `Chat.Read` |
    | `teams-send` | `ChatMessage.Send` |
+   | `teams-channels` | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` (the last needs admin consent) |
    | `mail-drafts` (later, not built) | `Mail.ReadWrite`; never `Mail.Send` |
 
    Grant admin consent if your organization's policy requires it for these scopes.
@@ -75,7 +76,7 @@ To uninstall, run `logout` with the same settings and remove the entry (section 
 aart-cli reads the optional `aart-cli.yaml`. aart-cli 0.34 and older refuse its `choices` and
 `empty_means` fields (`config input contains unknown field 'choices'`). All inputs are optional:
 `client-id` (default Microsoft Graph Command Line Tools), `tenant` (default `organizations`), `tools`
-(default `teams-read`), `send-chats` and `send-prefix`. With 0.35, `tools` is chosen from a list, and
+(default `teams-read`; also `teams-send`, `teams-channels`), `send-chats` and `send-prefix`. With 0.35, `tools` is chosen from a list, and
 every value can be set later, in the TUI's User Variables screen or with:
 
 ```sh
@@ -87,6 +88,24 @@ aart-cli consume inputs set lab/mcp/m365-mcp send-chats=<chat id>,<chat id>
 Sending is off until `tools` (`M365_MCP_TOOLS`) includes `teams-send` **and** `send-chats`
 (`M365_MCP_SEND_CHATS`) lists the chat ids the server may write to (comma separated). A chat not in
 that list is refused by the server itself.
+
+### Teams channels
+
+The `teams-channels` group reads the person's teams, channels, thread starts and replies (read-only).
+It is separate because `ChannelMessage.Read.All` needs an administrator's consent.
+
+By hand first:
+
+1. Add `teams-channels` to `M365_MCP_TOOLS` (for example `teams-read,teams-channels`) in the server's
+   registration, then sign in again with the same setting (section 3).
+2. If the browser says *Need admin approval* at sign-in, the tenant has not consented. Ask IT for admin
+   consent to the delegated `Team.ReadBasic.All`, `Channel.ReadBasic.All` and `ChannelMessage.Read.All`
+   for the app in use: Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) by
+   default, or the organization's own registration set as `M365_MCP_CLIENT_ID`.
+3. The agent then reads what the signed-in person can read in their teams' channels.
+
+With aart-cli, tick "Read Teams channels (needs IT consent)" in the `tools` input and sign in again
+(`aart-cli consume setup`); the consent is the same.
 
 ## 3. Sign in (once per person)
 

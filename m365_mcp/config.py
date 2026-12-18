@@ -17,6 +17,8 @@ GRAPH_CLI_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
 GROUP_SCOPES: dict[str, tuple[str, ...]] = {
     "teams-read": ("Chat.Read",),
     "teams-send": ("ChatMessage.Send",),
+    # ChannelMessage.Read.All needs an administrator's consent in a tenant; the other two do not.
+    "teams-channels": ("Team.ReadBasic.All", "Channel.ReadBasic.All", "ChannelMessage.Read.All"),
 }
 BASE_SCOPES = ("offline_access", "User.Read")
 

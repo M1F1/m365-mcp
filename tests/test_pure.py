@@ -18,7 +18,20 @@ from m365_mcp.graph import build_url, graph_error_text, retry_delay, should_retr
 from m365_mcp.protocol import ServerState, ToolOutcome, handle_line, handle_message
 from m365_mcp.text import html_to_text
 from m365_mcp.tools import GraphRequest, find_tool, tool_listing
-from tests.samples import CHAT_ID, CHATS, ME, MESSAGES, SENT
+from tests.samples import (
+    CHANNEL_ID,
+    CHANNEL_MESSAGES,
+    CHANNELS,
+    CHAT_ID,
+    CHATS,
+    ME,
+    MESSAGES,
+    REPLIES,
+    ROOT_MESSAGE_ID,
+    SENT,
+    TEAM_ID,
+    TEAMS,
+)
 
 ENV = {"M365_MCP_CLIENT_ID": "client-1"}
 
@@ -168,6 +181,31 @@ def test_tools_list_per_group() -> None:
     assert find_tool(frozenset({"teams-read"}), "teams_send_message") is None
 
 
+def test_tools_list_teams_channels_group() -> None:
+    assert names(frozenset({"teams-channels"})) == [
+        "teams_list_teams",
+        "teams_list_channels",
+        "teams_read_channel",
+        "teams_read_replies",
+    ]
+    assert find_tool(frozenset({"teams-read"}), "teams_read_channel") is None
+
+
+def test_teams_channels_scopes() -> None:
+    assert scopes_for(frozenset({"teams-channels"})) == [
+        "offline_access",
+        "User.Read",
+        "Team.ReadBasic.All",
+        "Channel.ReadBasic.All",
+        "ChannelMessage.Read.All",
+    ]
+    both = scopes_for(frozenset({"teams-read", "teams-channels"}))
+    assert {"Chat.Read", "Team.ReadBasic.All", "Channel.ReadBasic.All", "ChannelMessage.Read.All"} <= set(
+        both
+    )
+    assert scopes_for(frozenset({"teams-read"})) == ["offline_access", "User.Read", "Chat.Read"]
+
+
 # ---- tools: plans ----------------------------------------------------------------------------
 
 
@@ -215,6 +253,71 @@ def test_read_messages_rejects_bad_arguments() -> None:
         assert isinstance(plan("teams_read_messages", args), Failure), args
     for good in ("2026-02-01T09:00:00Z", "2026-02-01T09:00:00+01:00", "2026-02-01"):
         assert isinstance(plan("teams_read_messages", {"chat_id": "x", "since": good}), GraphRequest)
+
+
+CH = settings(M365_MCP_TOOLS="teams-channels")
+
+
+def test_list_teams_and_channels_plans() -> None:
+    p = plan("teams_list_teams", {}, CH)
+    assert p == GraphRequest("GET", "/me/joinedTeams")
+    assert p.query == ()
+    q = plan("teams_list_channels", {"team_id": "a/b#c:d"}, CH)
+    assert q == GraphRequest("GET", "/teams/a%2Fb%23c%3Ad/channels")
+    assert isinstance(q, GraphRequest) and q.query == ()
+    bad_args: list[dict[str, Json]] = [{}, {"team_id": ""}, {"team_id": " "}, {"team_id": 5}]
+    for bad in bad_args:
+        assert isinstance(plan("teams_list_channels", bad, CH), Failure), bad
+
+
+def test_read_channel_plan() -> None:
+    p = plan("teams_read_channel", {"team_id": TEAM_ID, "channel_id": CHANNEL_ID}, CH)
+    assert isinstance(p, GraphRequest) and p.method == "GET"
+    assert (
+        p.path == f"/teams/{TEAM_ID}/channels/19%3A561082c0f3f847a58069deb8eb300807%40thread.skype/messages"
+    )
+    assert p.query == (("$top", "20"),)  # no $orderby, no $filter
+    odd = plan("teams_read_channel", {"team_id": "t/1#", "channel_id": "19:x/y#z", "top": 50}, CH)
+    assert isinstance(odd, GraphRequest)
+    assert odd.path == "/teams/t%2F1%23/channels/19%3Ax%2Fy%23z/messages" and odd.query == (("$top", "50"),)
+
+
+def test_read_channel_rejects_bad_arguments() -> None:
+    bad: list[dict[str, Json]] = [
+        {},
+        {"team_id": "t"},
+        {"channel_id": "c"},
+        {"team_id": "", "channel_id": "c"},
+        {"team_id": "t", "channel_id": 7},
+        {"team_id": "t", "channel_id": "c", "top": 0},
+        {"team_id": "t", "channel_id": "c", "top": 51},
+        {"team_id": "t", "channel_id": "c", "top": "5"},
+        {"team_id": "t", "channel_id": "c", "top": True},
+    ]
+    for args in bad:
+        assert isinstance(plan("teams_read_channel", args, CH), Failure), args
+
+
+def test_read_replies_plan() -> None:
+    p = plan(
+        "teams_read_replies", {"team_id": "t/1", "channel_id": "19:c#", "message_id": "m:/1", "top": 5}, CH
+    )
+    assert isinstance(p, GraphRequest) and p.method == "GET"
+    assert p.path == "/teams/t%2F1/channels/19%3Ac%23/messages/m%3A%2F1/replies"
+    assert p.query == (("$top", "5"),)
+    default = plan("teams_read_replies", {"team_id": "t", "channel_id": "c", "message_id": "m"}, CH)
+    assert isinstance(default, GraphRequest) and default.query == (("$top", "20"),)
+
+
+def test_read_replies_rejects_bad_arguments() -> None:
+    full: dict[str, Json] = {"team_id": "t", "channel_id": "c", "message_id": "m"}
+    for missing in full:
+        assert isinstance(
+            plan("teams_read_replies", {k: v for k, v in full.items() if k != missing}, CH), Failure
+        )
+    assert isinstance(plan("teams_read_replies", {**full, "message_id": ""}, CH), Failure)
+    assert isinstance(plan("teams_read_replies", {**full, "top": 51}, CH), Failure)
+    assert isinstance(plan("teams_read_replies", {**full, "top": 0}, CH), Failure)
 
 
 def test_send_allowlist_and_prefix() -> None:
@@ -287,6 +390,123 @@ def test_shape_messages() -> None:
         ],
         "next": "https://graph.microsoft.com/v1.0/chats/x/messages?$skiptoken=abc",
     }
+
+
+def shape_ch(name: str, data: Json) -> Json:
+    spec = find_tool(frozenset({"teams-channels"}), name)
+    assert spec is not None
+    return spec.shape(data)
+
+
+def test_shape_teams_and_channels() -> None:
+    assert shape_ch("teams_list_teams", TEAMS) == {
+        "teams": [
+            {"id": TEAM_ID, "displayName": "Falcon", "description": "Project Falcon team"},
+            {"id": "b2c3d4e5-0000-4000-8000-000000000002", "displayName": "Ops", "description": None},
+        ]
+    }
+    assert shape_ch("teams_list_channels", CHANNELS) == {
+        "channels": [
+            {
+                "id": "19:general@thread.tacv2",
+                "displayName": "General",
+                "description": "Team-wide talk",
+                "membershipType": "standard",
+            },
+            {
+                "id": CHANNEL_ID,
+                "displayName": "Secret plans",
+                "description": None,
+                "membershipType": "private",
+            },
+        ]
+    }
+    assert shape_ch("teams_list_teams", {}) == {"teams": []}
+    assert shape_ch("teams_list_channels", None) == {"channels": []}
+
+
+def test_shape_channel_messages_sorted_newest_first_with_subject() -> None:
+    assert shape_ch("teams_read_channel", CHANNEL_MESSAGES) == {
+        "messages": [
+            {
+                "id": ROOT_MESSAGE_ID,
+                "from": {"id": "u2", "displayName": "Megan Bowen"},
+                "created": "2026-02-01T10:30:00.123Z",
+                "text": "@Adele Vance, please review & reply.",
+                "subject": "Release plan",
+            },
+            {
+                "id": "1616989000000",
+                "from": {"id": "u1", "displayName": "Adele Vance"},
+                "created": "2026-02-01T09:00:00.5Z",
+                "text": "Kick-off at 9",
+            },
+            {
+                "id": "1616988000000",
+                "from": {"id": "app1", "displayName": "Build bot"},
+                "created": "2026-02-01T08:00:00Z",
+                "text": "build ok",
+            },
+        ],
+        "next": "https://graph.microsoft.com/v1.0/teams/x/channels/y/messages?$skiptoken=abc",
+    }
+
+
+def test_shape_replies_newest_first_with_reply_to() -> None:
+    out = shape_ch("teams_read_replies", REPLIES)
+    assert isinstance(out, dict) and "next" not in out
+    msgs = out["messages"]
+    assert isinstance(msgs, list)
+    assert [m["id"] for m in msgs if isinstance(m, dict)] == ["1616990200000", "1616990100000"]
+    assert all(isinstance(m, dict) and m["reply_to"] == ROOT_MESSAGE_ID and "subject" not in m for m in msgs)
+    assert shape_ch("teams_read_replies", {}) == {"messages": []}
+
+
+def test_shape_channel_messages_same_fractions_and_unreadable_times() -> None:
+    def msg(mid: str, created: str | None) -> Json:
+        return {"id": mid, "messageType": "message", "createdDateTime": created, "body": {"content": mid}}
+
+    data: Json = {
+        "value": [
+            msg("old", "2026-02-01T10:00:00Z"),
+            msg("bad", "not a time"),
+            msg("frac", "2026-02-01T10:00:00.0000001Z"),
+            msg("offset", "2026-02-01T12:00:00+01:00"),
+            msg("none", None),
+        ]
+    }
+    out = shape_ch("teams_read_channel", data)
+    assert isinstance(out, dict)
+    ids = (
+        [m["id"] for m in out["messages"] if isinstance(m, dict)] if isinstance(out["messages"], list) else []
+    )
+    assert ids[0] == "offset"  # 11:00Z, the newest once the offset is read
+    assert set(ids[1:3]) == {"old", "frac"}  # the same second
+    assert set(ids[3:]) == {"bad", "none"}
+
+
+def test_chat_messages_stay_in_graph_order_without_subject() -> None:
+    data: Json = {
+        "value": [
+            {
+                "id": "a",
+                "messageType": "message",
+                "subject": "S",
+                "createdDateTime": "2026-02-01T08:00:00Z",
+                "body": {"contentType": "text", "content": "x"},
+            },
+            {
+                "id": "b",
+                "messageType": "message",
+                "createdDateTime": "2026-02-01T09:00:00Z",
+                "body": {"contentType": "text", "content": "y"},
+            },
+        ]
+    }
+    out = shape("teams_read_messages", data)
+    assert isinstance(out, dict) and isinstance(out["messages"], list)
+    assert [m["id"] for m in out["messages"] if isinstance(m, dict)] == ["a", "b"]
+    assert all(isinstance(m, dict) and "subject" not in m for m in out["messages"])
 
 
 def test_shape_sent_and_empty() -> None:

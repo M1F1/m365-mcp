@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 from m365_mcp.common import Failure, Json, JsonObject, get_list, get_obj, get_str
@@ -59,6 +60,19 @@ def _check_iso(value: str) -> bool:
     return True
 
 
+def _created_key(value: str | None) -> datetime:
+    """A sort key for Graph's createdDateTime (any fraction length, Z or offset); unreadable sorts oldest."""
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    if not value:
+        return oldest
+    text = re.sub(r"\.(\d{1,6})\d*", lambda m: "." + m.group(1).ljust(6, "0"), value)
+    try:
+        parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    except ValueError:
+        return oldest
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 # ---- plans -----------------------------------------------------------------------------------
 
 
@@ -95,6 +109,50 @@ def _plan_read_messages(settings: Settings, args: Args) -> Plan:
             return Failure("since must be an ISO 8601 time, for example 2026-01-31T09:00:00Z")
         query.append(("$filter", f"lastModifiedDateTime gt {since}"))
     return GraphRequest("GET", f"/chats/{quote(chat_id, safe='')}/messages", tuple(query))
+
+
+def _plan_list_teams(settings: Settings, args: Args) -> Plan:
+    return GraphRequest("GET", "/me/joinedTeams")
+
+
+def _plan_list_channels(settings: Settings, args: Args) -> Plan:
+    team_id = _str_arg(args, "team_id")
+    if isinstance(team_id, Failure):
+        return team_id
+    return GraphRequest("GET", f"/teams/{quote(team_id, safe='')}/channels")
+
+
+def _channel_path(args: Args) -> str | Failure:
+    team_id = _str_arg(args, "team_id")
+    if isinstance(team_id, Failure):
+        return team_id
+    channel_id = _str_arg(args, "channel_id")
+    if isinstance(channel_id, Failure):
+        return channel_id
+    return f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages"
+
+
+def _plan_read_channel(settings: Settings, args: Args) -> Plan:
+    path = _channel_path(args)
+    if isinstance(path, Failure):
+        return path
+    top = _int_arg(args, "top", 20, 1, 50)
+    if isinstance(top, Failure):
+        return top
+    return GraphRequest("GET", path, (("$top", str(top)),))
+
+
+def _plan_read_replies(settings: Settings, args: Args) -> Plan:
+    path = _channel_path(args)
+    if isinstance(path, Failure):
+        return path
+    message_id = _str_arg(args, "message_id")
+    if isinstance(message_id, Failure):
+        return message_id
+    top = _int_arg(args, "top", 20, 1, 50)
+    if isinstance(top, Failure):
+        return top
+    return GraphRequest("GET", f"{path}/{quote(message_id, safe='')}/replies", (("$top", str(top)),))
 
 
 def _plan_send_message(settings: Settings, args: Args) -> Plan:
@@ -140,7 +198,28 @@ def _shape_chats(data: Json) -> Json:
     return {"chats": chats}
 
 
+def _shape_teams(data: Json) -> Json:
+    return {"teams": [_pick(t, ("id", "displayName", "description")) for t in get_list(data, "value")]}
+
+
+def _shape_channels(data: Json) -> Json:
+    keys = ("id", "displayName", "description", "membershipType")
+    return {"channels": [_pick(c, keys) for c in get_list(data, "value")]}
+
+
+def _pick(item: Json, keys: tuple[str, ...]) -> Json:
+    return {key: get_str(item, key) for key in keys}
+
+
 def _shape_messages(data: Json) -> Json:
+    return _messages_result(data, with_subject=False, newest_first=False)
+
+
+def _shape_channel_messages(data: Json) -> Json:
+    return _messages_result(data, with_subject=True, newest_first=True)
+
+
+def _messages_result(data: Json, with_subject: bool, newest_first: bool) -> Json:
     messages: list[Json] = []
     for msg in get_list(data, "value"):
         if get_str(msg, "messageType") != "message":
@@ -159,7 +238,12 @@ def _shape_messages(data: Json) -> Json:
         reply_to = get_str(msg, "replyToId")
         if reply_to:
             item["reply_to"] = reply_to
+        subject = get_str(msg, "subject")
+        if with_subject and subject and subject.strip():
+            item["subject"] = subject
         messages.append(item)
+    if newest_first:
+        messages.sort(key=lambda m: _created_key(get_str(m, "created")), reverse=True)
     result: JsonObject = {"messages": messages}
     next_link = get_str(data, "@odata.nextLink")
     if next_link:
@@ -174,6 +258,12 @@ def _shape_sent(data: Json) -> Json:
 # ---- definitions -----------------------------------------------------------------------------
 
 _TOP: JsonObject = {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}
+_TEAM_ID: JsonObject = {"type": "string", "description": "The team id, from teams_list_teams"}
+_CHANNEL_ID: JsonObject = {"type": "string", "description": "The channel id, from teams_list_channels"}
+_MESSAGE_ID: JsonObject = {
+    "type": "string",
+    "description": "The id of a thread's first message, from teams_read_channel",
+}
 _CHAT_ID: JsonObject = {"type": "string", "description": "The chat id, from teams_list_chats"}
 
 ALL_TOOLS: tuple[ToolSpec, ...] = (
@@ -222,6 +312,59 @@ ALL_TOOLS: tuple[ToolSpec, ...] = (
         },
         _plan_send_message,
         _shape_sent,
+    ),
+    ToolSpec(
+        "teams_list_teams",
+        "teams-channels",
+        "List the teams the signed-in person has joined: id, displayName, description.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        _plan_list_teams,
+        _shape_teams,
+    ),
+    ToolSpec(
+        "teams_list_channels",
+        "teams-channels",
+        "List the channels of one team: id, displayName, description, membershipType.",
+        {
+            "type": "object",
+            "properties": {"team_id": _TEAM_ID},
+            "required": ["team_id"],
+            "additionalProperties": False,
+        },
+        _plan_list_channels,
+        _shape_channels,
+    ),
+    ToolSpec(
+        "teams_read_channel",
+        "teams-channels",
+        "Read the latest thread starts (root messages) of one channel, newest first, as plain text. "
+        "Replies are read with teams_read_replies. System messages are left out.",
+        {
+            "type": "object",
+            "properties": {"team_id": _TEAM_ID, "channel_id": _CHANNEL_ID, "top": _TOP},
+            "required": ["team_id", "channel_id"],
+            "additionalProperties": False,
+        },
+        _plan_read_channel,
+        _shape_channel_messages,
+    ),
+    ToolSpec(
+        "teams_read_replies",
+        "teams-channels",
+        "Read the replies to one channel message (a thread), newest first, as plain text.",
+        {
+            "type": "object",
+            "properties": {
+                "team_id": _TEAM_ID,
+                "channel_id": _CHANNEL_ID,
+                "message_id": _MESSAGE_ID,
+                "top": _TOP,
+            },
+            "required": ["team_id", "channel_id", "message_id"],
+            "additionalProperties": False,
+        },
+        _plan_read_replies,
+        _shape_channel_messages,
     ),
 )
 

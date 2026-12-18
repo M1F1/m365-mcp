@@ -11,9 +11,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from m365_mcp.common import Json
-from tests.samples import ACCESS, CHATS, ME, MESSAGES, REFRESH, SENT
+from tests.samples import (
+    ACCESS,
+    CHANNEL_MESSAGES,
+    CHANNELS,
+    CHATS,
+    ME,
+    MESSAGES,
+    REFRESH,
+    REPLIES,
+    SENT,
+    TEAMS,
+)
 
-ALL_SCOPES = "Chat.Read ChatMessage.Send User.Read profile openid email"
+ALL_SCOPES = (
+    "Chat.Read ChatMessage.Send Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All "
+    "User.Read profile openid email"
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,16 @@ def respond(fake: Fake, seen: Seen) -> Reply:
         return 200, {}, ME
     if path == "/me/chats":
         return 200, {}, CHATS
+    if path == "/me/joinedTeams":
+        return 200, {}, TEAMS
+    if path.startswith("/teams/"):
+        parts = path.split("/")  # "", "teams", team, "channels", [channel, "messages", [message, "replies"]]
+        if len(parts) == 4 and parts[3] == "channels":
+            return 200, {}, CHANNELS
+        if len(parts) == 6 and parts[5] == "messages":
+            return 200, {}, CHANNEL_MESSAGES
+        if len(parts) == 8 and parts[5] == "messages" and parts[7] == "replies":
+            return 200, {}, REPLIES
     if path.startswith("/chats/") and path.endswith("/messages"):
         if seen.method == "POST":
             return 201, {}, SENT

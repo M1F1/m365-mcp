@@ -75,9 +75,11 @@ inputs:
           label: Read Teams chats
         - value: teams-send
           label: Send to chosen Teams chats
+        - value: teams-channels
+          label: Read Teams channels (needs IT consent)
     help:
       label: Tool groups
-      description: Comma list of groups to enable, teams-read and teams-send. Only their scopes are requested.
+      description: Comma list of groups to enable - teams-read (chats), teams-send (send to chosen chats) and teams-channels (read teams and channels). Only their scopes are requested. teams-channels needs an administrator's consent for ChannelMessage.Read.All, so leave it off unless IT has agreed.
   - id: send-chats
     kind: config
     required: false
